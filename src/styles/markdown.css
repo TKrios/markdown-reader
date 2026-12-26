@@ -2,13 +2,18 @@
 
 .markdown-body {
   padding: 36px 48px 52px;
-  max-width: 820px;
+  max-width: var(--reader-prose-max-width);
   margin: 0 auto;
   font-family: var(--font-reading);
   font-size: var(--reading-font-size);
   line-height: 1.72;
   color: var(--text-primary);
   word-wrap: break-word;
+}
+
+.workspace-grid.mode-split .markdown-body {
+  max-width: none;
+  padding: 28px 34px 44px;
 }
 
 .markdown-body > *:first-child {

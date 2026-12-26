@@ -14,6 +14,7 @@ pub struct RenderedDocument {
     pub file_path: Option<String>,
     pub file_name: String,
     pub parent_dir: Option<String>,
+    pub base_id: Option<String>,
     pub title: String,
     pub html: String,
     pub raw_markdown: String,
@@ -69,8 +70,8 @@ pub fn resolve_cli_file_arg(args: &[String]) -> Option<PathBuf> {
     None
 }
 
-/// Builds the custom `mdimg` protocol URL for a relative local image path.
-pub fn build_local_image_url(relative_path: &str) -> String {
+/// Builds the custom `mdimg` protocol URL for a relative local image path scoped by `base_id`.
+pub fn build_local_image_url(base_id: &str, relative_path: &str) -> String {
     let normalized = relative_path.replace('\\', "/");
     let trimmed = normalized.trim_start_matches("./").trim_start_matches('/');
     let encoded_segments: Vec<String> = trimmed
@@ -82,13 +83,23 @@ pub fn build_local_image_url(relative_path: &str) -> String {
 
     #[cfg(target_os = "windows")]
     {
-        format!("http://mdimg.localhost/{encoded_path}")
+        format!("http://mdimg.localhost/{base_id}/{encoded_path}")
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        format!("mdimg://localhost/{encoded_path}")
+        format!("mdimg://localhost/{base_id}/{encoded_path}")
     }
+}
+
+/// Splits an incoming `mdimg` URI path (`/<base_id>/<relative_path>`) into `(base_id, relative_path)`.
+pub fn split_mdimg_request_path(req_path: &str) -> Option<(&str, &str)> {
+    let trimmed = req_path.trim_start_matches('/');
+    let (base_id, rel) = trimmed.split_once('/')?;
+    if base_id.is_empty() || rel.is_empty() {
+        return None;
+    }
+    Some((base_id, rel))
 }
 
 /// Returns true if the URL is a relative local asset reference rather than a remote/data/anchor URL.
@@ -225,8 +236,8 @@ fn sanitize_html(raw_html: &str) -> String {
 }
 
 /// Renders Markdown into sanitized HTML with GFM extensions, GitHub Alerts, KaTeX math markup,
-/// and rewritten local relative image paths when `has_local_base` is true.
-pub fn render_markdown(source: &str, has_local_base: bool) -> RenderOutput {
+/// and rewritten local relative image paths scoped by `base_id` when present.
+pub fn render_markdown(source: &str, base_id: Option<&str>) -> RenderOutput {
     let arena = Arena::new();
     let options = build_comrak_options();
     let root = parse_document(&arena, source, &options);
@@ -247,8 +258,10 @@ pub fn render_markdown(source: &str, has_local_base: bool) -> RenderOutput {
                     first_h1 = Some(trimmed.to_string());
                 }
             }
-            NodeValue::Image(link) if has_local_base && is_relative_local_url(&link.url) => {
-                link.url = build_local_image_url(&link.url);
+            NodeValue::Image(link) if base_id.is_some() && is_relative_local_url(&link.url) => {
+                if let Some(id) = base_id {
+                    link.url = build_local_image_url(id, &link.url);
+                }
             }
             _ => {}
         }
@@ -293,7 +306,7 @@ mod tests {
 - [x] Finished item
 - [ ] Pending item
 "#;
-        let out = render_markdown(md, false);
+        let out = render_markdown(md, None);
         assert_eq!(out.title.as_deref(), Some("Project Spec"));
         assert!(out.html.contains("<table>"));
         assert!(out.html.contains("<del>Old</del>"));
@@ -321,7 +334,7 @@ mod tests {
 > [!CAUTION]
 > High risk.
 "#;
-        let out = render_markdown(md, false);
+        let out = render_markdown(md, None);
         assert!(out.html.contains("markdown-alert-note"));
         assert!(out.html.contains("markdown-alert-tip"));
         assert!(out.html.contains("markdown-alert-important"));
@@ -343,7 +356,7 @@ flowchart LR
   A --> B
 ```
 "#;
-        let out = render_markdown(md, false);
+        let out = render_markdown(md, None);
         assert!(out.html.contains("data-math-style=\"inline\""));
         assert!(out.html.contains("data-math-style=\"display\""));
         assert!(out.html.contains("language-mermaid"));
@@ -360,7 +373,7 @@ flowchart LR
 
 <details open><summary>More info</summary>Safe content <kbd>Ctrl</kbd></details>
 "#;
-        let out = render_markdown(md, false);
+        let out = render_markdown(md, None);
         assert!(!out.html.contains("<script"));
         assert!(!out.html.contains("onerror"));
         assert!(!out.html.contains("javascript:"));
@@ -373,15 +386,30 @@ flowchart LR
     fn rewrites_relative_images_only_when_local_base_is_present() {
         let md = "![Diagram](<./assets/my diagram.png>)\n![Icon](./assets/icon.png)\n![Remote](https://example.com/a.png)";
 
-        let local = render_markdown(md, true);
-        assert!(local.html.contains("mdimg.localhost/assets/my%20diagram.png")
-            || local.html.contains("mdimg://localhost/assets/my%20diagram.png"));
-        assert!(local.html.contains("mdimg.localhost/assets/icon.png")
-            || local.html.contains("mdimg://localhost/assets/icon.png"));
+        let local = render_markdown(md, Some("b7"));
+        assert!(
+            local.html.contains("mdimg.localhost/b7/assets/my%20diagram.png")
+                || local.html.contains("mdimg://localhost/b7/assets/my%20diagram.png")
+        );
+        assert!(
+            local.html.contains("mdimg.localhost/b7/assets/icon.png")
+                || local.html.contains("mdimg://localhost/b7/assets/icon.png")
+        );
         assert!(local.html.contains("https://example.com/a.png"));
 
-        let remote_only = render_markdown(md, false);
+        let remote_only = render_markdown(md, None);
         assert!(!remote_only.html.contains("mdimg"));
+    }
+
+    #[test]
+    fn splits_mdimg_request_path_into_base_id_and_relative_path() {
+        assert_eq!(
+            split_mdimg_request_path("/b1/assets/pic.png"),
+            Some(("b1", "assets/pic.png"))
+        );
+        assert_eq!(split_mdimg_request_path("/b1/"), None);
+        assert_eq!(split_mdimg_request_path("/onlybase"), None);
+        assert_eq!(split_mdimg_request_path("/"), None);
     }
 
     #[test]
@@ -442,7 +470,7 @@ flowchart LR
         let reloaded = fs::read_to_string(&saved_path).expect("reload should succeed");
         assert_eq!(reloaded, content);
 
-        let rendered = render_markdown(&reloaded, true);
+        let rendered = render_markdown(&reloaded, Some("b1"));
         assert_eq!(rendered.title.as_deref(), Some("Saved Title"));
         assert!(rendered.html.contains("<strong>content</strong>"));
 

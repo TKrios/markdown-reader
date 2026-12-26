@@ -23,6 +23,8 @@ function configureMermaid(theme: "light" | "dark"): void {
     getComputedStyle(root).getPropertyValue("--font-reading").trim() ||
     '"Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif';
   const isOled = theme === "dark" && root.classList.contains("oled-dark");
+  const accentColor =
+    getComputedStyle(root).getPropertyValue("--accent").trim() || "#60cdff";
 
   mermaid.initialize({
     startOnLoad: false,
@@ -33,7 +35,7 @@ function configureMermaid(theme: "light" | "dark"): void {
           background: "#000000",
           mainBkg: "#0d0d0d",
           primaryColor: "#141414",
-          primaryBorderColor: "#3898ff",
+          primaryBorderColor: accentColor,
           lineColor: "#a0a0a0",
         }
       : undefined,
@@ -76,6 +78,7 @@ export async function hydrateDocument(
   container: HTMLElement,
   theme: "light" | "dark",
   handlers: {
+    baseId: string | null;
     onOpenLocalMarkdown: (fullPath: string) => void;
     onError: (message: string) => void;
   }
@@ -230,7 +233,7 @@ export async function hydrateDocument(
 
       if (/\.(md|markdown|mdown|mkd|mkdn|mdx)([#?].*)?$/i.test(href)) {
         try {
-          const fullPath = await resolveRelativeMarkdown(href);
+          const fullPath = await resolveRelativeMarkdown(href, handlers.baseId);
           handlers.onOpenLocalMarkdown(fullPath);
         } catch (err) {
           handlers.onError(String(err));

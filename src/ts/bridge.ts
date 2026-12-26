@@ -14,6 +14,7 @@ export interface RenderedDocument {
   filePath: string | null;
   fileName: string;
   parentDir: string | null;
+  baseId: string | null;
   title: string;
   html: string;
   rawMarkdown: string;
@@ -32,17 +33,27 @@ export interface SavedFileInfo {
   filePath: string;
   fileName: string;
   parentDir: string | null;
+  baseId: string | null;
 }
 
 export interface PlatformInfo {
   os: string;
   micaActive: boolean;
   effectiveTheme: "light" | "dark";
+  systemAccent: string | null;
 }
 
 export interface ThemeApplyResult {
   micaActive: boolean;
   effectiveTheme: "light" | "dark";
+}
+
+export interface FileAssociationStatus {
+  supported: boolean;
+  isRegistered: boolean;
+  isDefaultForMd: boolean;
+  currentMdProgId: string | null;
+  extensions: string[];
 }
 
 export type ThemeMode = "system" | "light" | "dark";
@@ -58,9 +69,46 @@ export async function getPlatformInfo(): Promise<PlatformInfo> {
       os: "browser",
       micaActive: false,
       effectiveTheme: prefersDark ? "dark" : "light",
+      systemAccent: null,
     };
   }
   return invoke<PlatformInfo>("get_platform_info");
+}
+
+export async function getSystemAccentColor(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<string | null>("get_system_accent_color");
+}
+
+export async function getFileAssociationStatus(): Promise<FileAssociationStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      supported: false,
+      isRegistered: false,
+      isDefaultForMd: false,
+      currentMdProgId: null,
+      extensions: [".md", ".markdown", ".mdown", ".mkd"],
+    };
+  }
+  return invoke<FileAssociationStatus>("get_file_association_status");
+}
+
+export async function registerFileAssociations(): Promise<FileAssociationStatus> {
+  return invoke<FileAssociationStatus>("register_file_associations");
+}
+
+export async function openDefaultAppsSettings(): Promise<void> {
+  await invoke("open_default_apps_settings");
+}
+
+export async function createNewWindow(initialFile?: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(window.location.href, "_blank");
+    return;
+  }
+  await invoke("create_new_window", { initialFile: initialFile ?? null });
 }
 
 export async function getInitialFile(): Promise<string | null> {
@@ -84,6 +132,7 @@ export async function renderMarkdownPreview(
       filePath: null,
       fileName,
       parentDir: null,
+      baseId: null,
       title: live.title ?? fileName,
       html: live.html,
       rawMarkdown: source,
@@ -99,12 +148,13 @@ export async function renderMarkdownPreview(
 }
 
 export async function renderMarkdownSource(
-  source: string
+  source: string,
+  baseId: string | null
 ): Promise<LiveRenderOutput> {
   if (!isTauriRuntime()) {
     return renderBrowserFallback(source, source === SAMPLE_MARKDOWN);
   }
-  return invoke<LiveRenderOutput>("render_markdown_source", { source });
+  return invoke<LiveRenderOutput>("render_markdown_source", { source, baseId });
 }
 
 export async function saveMarkdownFile(
@@ -115,9 +165,10 @@ export async function saveMarkdownFile(
 }
 
 export async function resolveRelativeMarkdown(
-  relativeHref: string
+  relativeHref: string,
+  baseId: string | null
 ): Promise<string> {
-  return invoke<string>("resolve_relative_markdown", { relativeHref });
+  return invoke<string>("resolve_relative_markdown", { relativeHref, baseId });
 }
 
 export async function setNativeThemeMode(
@@ -141,13 +192,13 @@ export async function onNativeThemeChanged(
   });
 }
 
-export async function pickMarkdownFilePath(): Promise<string | null> {
+export async function pickMarkdownFilePaths(): Promise<string[]> {
   if (!isTauriRuntime()) {
-    return null;
+    return [];
   }
   const selected = await openDialog({
-    multiple: false,
-    title: "Open Markdown File",
+    multiple: true,
+    title: "Open Markdown Files",
     filters: [
       {
         name: "Markdown",
@@ -155,7 +206,10 @@ export async function pickMarkdownFilePath(): Promise<string | null> {
       },
     ],
   });
-  return typeof selected === "string" ? selected : null;
+  if (Array.isArray(selected)) {
+    return selected.filter((item): item is string => typeof item === "string");
+  }
+  return typeof selected === "string" ? [selected] : [];
 }
 
 export async function pickSaveMarkdownPath(

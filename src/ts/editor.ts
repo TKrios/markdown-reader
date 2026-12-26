@@ -64,13 +64,14 @@ export class EditorController {
     filePath: string | null;
     fileName: string;
     rawMarkdown: string;
+    savedMarkdown?: string;
     initialMode?: ViewMode;
   }): void {
     this.clearDebounce();
     this.hasDocument = true;
     this.filePath = options.filePath;
     this.fileName = options.fileName;
-    this.savedContent = options.rawMarkdown;
+    this.savedContent = options.savedMarkdown ?? options.rawMarkdown;
     this.currentContent = options.rawMarkdown;
     this.els.textarea.value = options.rawMarkdown;
 
