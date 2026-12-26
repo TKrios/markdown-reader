@@ -218,7 +218,11 @@ export async function hydrateDocument(
         const target =
           document.getElementById(targetId) ??
           document.getElementById(`user-content-${targetId}`);
-        target?.scrollIntoView({ behavior: "smooth", block: "start" });
+        const smooth = document.documentElement.classList.contains("smooth-scroll");
+        target?.scrollIntoView({
+          behavior: smooth ? "smooth" : "auto",
+          block: "start",
+        });
         return;
       }
 

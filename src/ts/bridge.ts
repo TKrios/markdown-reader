@@ -370,6 +370,52 @@ export async function wireWindowControls(
 }
 
 /**
+ * Intercepts all OS window-close attempts (titlebar close button, Alt+F4, taskbar close).
+ * When `hasUnsaved()` is true, cancels the default close synchronously and invokes `onConfirmClose()`.
+ * If `onConfirmClose()` resolves to `true`, closes the window cleanly bypassing the guard.
+ */
+export async function wireWindowCloseGuard(options: {
+  hasUnsaved: () => boolean;
+  onConfirmClose: () => Promise<boolean>;
+}): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) {
+    window.addEventListener("beforeunload", (event) => {
+      if (options.hasUnsaved()) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    });
+    return null;
+  }
+
+  const appWindow = getCurrentWindow();
+  let confirming = false;
+
+  return appWindow.onCloseRequested(async (event) => {
+    if (!options.hasUnsaved()) {
+      return;
+    }
+
+    if (confirming) {
+      event.preventDefault();
+      return;
+    }
+
+    confirming = true;
+    try {
+      const shouldClose = await options.onConfirmClose();
+      if (!shouldClose) {
+        event.preventDefault();
+      }
+    } catch {
+      event.preventDefault();
+    } finally {
+      confirming = false;
+    }
+  });
+}
+
+/**
  * Lightweight browser-only Markdown renderer used ONLY when previewing the UI
  * outside Tauri. Inside the desktop app, Rust's `comrak` + `ammonia` handles all rendering.
  */

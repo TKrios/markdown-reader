@@ -501,6 +501,19 @@
                   value="820"
                 />
               </div>
+
+              <label class="setting-toggle-row" for="setting-smooth-scroll">
+                <div class="setting-label-col">
+                  <span class="setting-label">Smooth Scrolling</span>
+                  <span class="setting-desc">
+                    Smoothly glide when scrolling with a mouse wheel or jumping to headings.
+                  </span>
+                </div>
+                <span class="fluent-switch">
+                  <input id="setting-smooth-scroll" type="checkbox" checked />
+                  <span class="fluent-switch-track"></span>
+                </span>
+              </label>
             </div>
 
             <!-- Typography -->
@@ -602,6 +615,43 @@
             </button>
           </div>
         </aside>
+      </div>
+
+      <!-- Fluent Unsaved Changes Confirmation Dialog -->
+      <div id="confirm-backdrop" class="confirm-backdrop hidden" aria-hidden="true">
+        <div
+          class="confirm-dialog"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="confirm-title"
+          aria-describedby="confirm-message"
+        >
+          <h2 id="confirm-title" class="confirm-title">Unsaved Changes</h2>
+          <p id="confirm-message" class="confirm-message"></p>
+          <div class="confirm-actions">
+            <button
+              id="btn-confirm-save"
+              class="fluent-btn primary-btn compact-primary"
+              type="button"
+            >
+              Save
+            </button>
+            <button
+              id="btn-confirm-discard"
+              class="fluent-btn secondary-btn compact-confirm-btn"
+              type="button"
+            >
+              Don't Save
+            </button>
+            <button
+              id="btn-confirm-cancel"
+              class="fluent-btn subtle-btn compact-confirm-btn"
+              type="button"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Drag-and-Drop Overlay -->

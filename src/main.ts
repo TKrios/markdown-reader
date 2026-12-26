@@ -20,14 +20,17 @@ import {
   renderMarkdownSource,
   saveMarkdownFile,
   updateWindowSummary,
+  wireWindowCloseGuard,
   wireWindowControls,
   type OpenWindowInfo,
   type RenderedDocument,
 } from "./ts/bridge";
+import { UnsavedChangesDialog } from "./ts/confirmDialog";
 import { EditorController, type ViewMode } from "./ts/editor";
 import { hydrateDocument, renderMermaidDiagrams } from "./ts/hydrator";
 import { SAMPLE_FILE_NAME, SAMPLE_MARKDOWN } from "./ts/sample";
 import { SettingsController } from "./ts/settings";
+import { SmoothScrollController } from "./ts/smoothScroll";
 import { TabBarController, type DocumentTab } from "./ts/tabs";
 import { ThemeController } from "./ts/theme";
 
@@ -82,6 +85,21 @@ let liveRenderSeq = 0;
 let untitledCounter = 1;
 let openWindowsList: OpenWindowInfo[] = [];
 
+const smoothScroll = new SmoothScrollController([
+  viewportEl,
+  previewPaneEl,
+  editorTextareaEl,
+]);
+
+const unsavedDialog = new UnsavedChangesDialog({
+  backdrop: document.getElementById("confirm-backdrop") as HTMLElement,
+  titleEl: document.getElementById("confirm-title") as HTMLElement,
+  messageEl: document.getElementById("confirm-message") as HTMLElement,
+  saveBtn: document.getElementById("btn-confirm-save") as HTMLButtonElement,
+  discardBtn: document.getElementById("btn-confirm-discard") as HTMLButtonElement,
+  cancelBtn: document.getElementById("btn-confirm-cancel") as HTMLButtonElement,
+});
+
 function showToast(message: string, isError = false): void {
   toastEl.textContent = message;
   toastEl.classList.toggle("toast-error", isError);
@@ -115,6 +133,7 @@ const settingsController = new SettingsController(
     widthPresetButtons: document.querySelectorAll<HTMLButtonElement>("[data-width-preset]"),
     widthRange: document.getElementById("setting-reader-width") as HTMLInputElement,
     widthValue: document.getElementById("setting-reader-width-value") as HTMLElement,
+    smoothScrollToggle: document.getElementById("setting-smooth-scroll") as HTMLInputElement,
     readingSelect: document.getElementById("setting-reading-font") as HTMLSelectElement,
     readingCustomRow: document.getElementById("reading-font-custom-row") as HTMLElement,
     readingCustomInput: document.getElementById("setting-reading-font-custom") as HTMLInputElement,
@@ -130,11 +149,14 @@ const settingsController = new SettingsController(
     assocRegisterBtn: document.getElementById("btn-assoc-register") as HTMLButtonElement,
     assocOpenDefaultsBtn: document.getElementById("btn-assoc-defaults") as HTMLButtonElement,
   },
-  () => {
+  (settings) => {
+    smoothScroll.setEnabled(settings.smoothScrolling);
     void renderMermaidDiagrams(markdownBodyEl, themeController.effectiveTheme);
   },
   (msg, isError) => showToast(msg, Boolean(isError))
 );
+
+smoothScroll.setEnabled(settingsController.current.smoothScrolling);
 
 const themeController = new ThemeController(themeButtons, (effectiveTheme) => {
   settingsController.setEffectiveTheme(effectiveTheme);
@@ -387,7 +409,8 @@ async function renderActiveTab(tab: DocumentTab): Promise<void> {
 
   await hydrateRenderedHtml(tab.html, tab.baseId);
 
-  // Restore per-tab scroll positions after hydration
+  // Cancel any in-flight wheel animation before restoring per-tab scroll positions
+  smoothScroll.cancelAll();
   editorTextareaEl.scrollTop = tab.editorScrollTop;
   if (tab.viewMode === "split") {
     previewPaneEl.scrollTop = tab.previewScrollTop;
@@ -405,6 +428,7 @@ async function switchToTab(target: DocumentTab): Promise<void> {
 }
 
 function showWelcomeScreen(): void {
+  smoothScroll.cancelAll();
   editorController.closeDocument();
   titlebarWelcomeActionsEl.classList.remove("hidden");
   documentShellEl.classList.add("hidden");
@@ -422,10 +446,23 @@ async function closeTab(tab: DocumentTab): Promise<void> {
   }
 
   if (tabBar.isTabDirty(tab)) {
-    const ok = window.confirm(
-      `You have unsaved changes in "${tab.fileName}". Discard changes and close this tab?`
-    );
-    if (!ok) return;
+    const choice = await unsavedDialog.ask({
+      title: "Save changes?",
+      message: `Do you want to save changes to "${tab.fileName}" before closing?`,
+      saveLabel: "Save",
+      discardLabel: "Don't Save",
+    });
+
+    if (choice === "cancel") {
+      return;
+    }
+
+    if (choice === "save") {
+      const saved = await saveTab(tab, false);
+      if (!saved) {
+        return;
+      }
+    }
   }
 
   const nextActive = tabBar.removeTab(tab.id);
@@ -525,64 +562,80 @@ async function openFreshWindow(filePath?: string): Promise<void> {
   }
 }
 
-async function saveCurrentDocument(forceSaveAs = false): Promise<void> {
-  const active = tabBar.activeTab;
-  if (!active || !editorController.isOpen) {
-    return;
+async function saveTab(
+  tab: DocumentTab,
+  forceSaveAs = false
+): Promise<boolean> {
+  const isActive = tabBar.activeTab?.id === tab.id;
+  if (isActive && editorController.isOpen) {
+    tab.rawMarkdown = editorController.content;
   }
 
-  const content = editorController.content;
+  const content = tab.rawMarkdown;
 
   if (!isTauriRuntime()) {
     const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = active.fileName || "Untitled.md";
+    a.download = tab.fileName || "Untitled.md";
     a.click();
     URL.revokeObjectURL(url);
 
-    active.rawMarkdown = content;
-    active.savedMarkdown = content;
-    editorController.markSaved(active.filePath ?? active.fileName, active.fileName);
+    tab.savedMarkdown = content;
+    if (isActive && editorController.isOpen) {
+      editorController.markSaved(tab.filePath ?? tab.fileName, tab.fileName);
+    }
     tabBar.render();
-    showToast(`Downloaded ${active.fileName}`);
-    return;
+    showToast(`Downloaded ${tab.fileName}`);
+    return true;
   }
 
-  let targetPath = forceSaveAs ? null : active.filePath;
+  let targetPath = forceSaveAs ? null : tab.filePath;
   if (!targetPath) {
     try {
-      targetPath = await pickSaveMarkdownPath(active.fileName);
+      targetPath = await pickSaveMarkdownPath(tab.fileName);
       if (!targetPath) {
-        return;
+        return false;
       }
     } catch (err) {
       showToast(`Could not open Save dialog: ${String(err)}`, true);
-      return;
+      return false;
     }
   }
 
   try {
     const saved = await saveMarkdownFile(targetPath, content);
-    active.filePath = saved.filePath;
-    active.fileName = saved.fileName;
-    active.parentDir = saved.parentDir;
-    active.baseId = saved.baseId;
-    active.isSample = false;
-    active.rawMarkdown = content;
-    active.savedMarkdown = content;
+    tab.filePath = saved.filePath;
+    tab.fileName = saved.fileName;
+    tab.parentDir = saved.parentDir;
+    tab.baseId = saved.baseId;
+    tab.isSample = false;
+    tab.rawMarkdown = content;
+    tab.savedMarkdown = content;
 
-    editorController.markSaved(saved.filePath, saved.fileName);
-    docFilenameEl.textContent = saved.fileName;
-    docPathEl.textContent = saved.filePath;
-    docPathEl.title = saved.filePath;
+    if (isActive && editorController.isOpen) {
+      editorController.markSaved(saved.filePath, saved.fileName);
+      docFilenameEl.textContent = saved.fileName;
+      docPathEl.textContent = saved.filePath;
+      docPathEl.title = saved.filePath;
+    }
     tabBar.render();
     syncWindowSummary();
     showToast(`Saved ${saved.fileName}`);
+    return true;
   } catch (err) {
     showToast(String(err), true);
+    return false;
   }
+}
+
+async function saveCurrentDocument(forceSaveAs = false): Promise<boolean> {
+  const active = tabBar.activeTab;
+  if (!active || !editorController.isOpen) {
+    return false;
+  }
+  return saveTab(active, forceSaveAs);
 }
 
 async function triggerOpenFileDialog(): Promise<void> {
@@ -737,6 +790,10 @@ async function bootstrap(): Promise<void> {
     const mod = event.ctrlKey || event.metaKey;
 
     if (event.key === "Escape") {
+      if (unsavedDialog.cancelIfOpen()) {
+        event.preventDefault();
+        return;
+      }
       if (!windowSwitcherMenuEl.classList.contains("hidden")) {
         event.preventDefault();
         closeWindowSwitcherMenu();
@@ -747,6 +804,10 @@ async function bootstrap(): Promise<void> {
         settingsController.close();
         return;
       }
+    }
+
+    if (unsavedDialog.isOpen) {
+      return;
     }
 
     if (!mod) return;
@@ -812,6 +873,50 @@ async function bootstrap(): Promise<void> {
     iconMaximize,
     iconRestore
   );
+
+  await wireWindowCloseGuard({
+    hasUnsaved: () => {
+      snapshotActiveTab();
+      return tabBar.hasAnyDirtyTabs();
+    },
+    onConfirmClose: async () => {
+      snapshotActiveTab();
+      const dirtyTabs = tabBar.allTabs.filter((t) => tabBar.isTabDirty(t));
+      if (dirtyTabs.length === 0) {
+        return true;
+      }
+
+      const isSingle = dirtyTabs.length === 1;
+      const namesList = dirtyTabs.map((t) => `"${t.fileName}"`).join(", ");
+      const choice = await unsavedDialog.ask({
+        title: "Save changes?",
+        message: isSingle
+          ? `Do you want to save changes to "${dirtyTabs[0].fileName}" before closing this window?`
+          : `You have ${dirtyTabs.length} unsaved documents (${namesList}). Save all changes before closing this window?`,
+        saveLabel: isSingle ? "Save" : "Save All",
+        discardLabel: "Don't Save",
+      });
+
+      if (choice === "cancel") {
+        return false;
+      }
+
+      if (choice === "discard") {
+        return true;
+      }
+
+      for (const tab of dirtyTabs) {
+        if (!tab.filePath && tabBar.activeTab?.id !== tab.id) {
+          await switchToTab(tab);
+        }
+        const saved = await saveTab(tab, false);
+        if (!saved) {
+          return false;
+        }
+      }
+      return true;
+    },
+  });
 
   const platform = await getPlatformInfo();
   await themeController.init();

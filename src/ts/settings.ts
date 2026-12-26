@@ -26,6 +26,7 @@ export interface AppSettings {
   accentCustom: string;
   readerWidthPreset: ReaderWidthPreset;
   readerWidthCustom: number;
+  smoothScrolling: boolean;
 }
 
 const STORAGE_KEY = "markdown-reader.settings.v1";
@@ -41,6 +42,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   accentCustom: DEFAULT_ACCENT_HEX,
   readerWidthPreset: "standard",
   readerWidthCustom: 820,
+  smoothScrolling: true,
 };
 
 const READER_WIDTH_PRESET_PX: Record<"narrow" | "standard" | "wide", number> = {
@@ -109,10 +111,11 @@ export interface SettingsDomElements {
   accentSwatchesContainer: HTMLElement;
   accentColorPicker: HTMLInputElement;
   accentHexInput: HTMLInputElement;
-  // Reader width
+  // Reader width & scrolling
   widthPresetButtons: NodeListOf<HTMLButtonElement>;
   widthRange: HTMLInputElement;
   widthValue: HTMLElement;
+  smoothScrollToggle: HTMLInputElement;
   // Typography
   readingSelect: HTMLSelectElement;
   readingCustomRow: HTMLElement;
@@ -281,6 +284,10 @@ export class SettingsController {
         accentCustom,
         readerWidthPreset,
         readerWidthCustom,
+        smoothScrolling:
+          typeof parsed.smoothScrolling === "boolean"
+            ? parsed.smoothScrolling
+            : DEFAULT_SETTINGS.smoothScrolling,
       };
     } catch {
       return { ...DEFAULT_SETTINGS };
@@ -332,6 +339,7 @@ export class SettingsController {
       `${this.settings.readingFontSize}px`
     );
     root.classList.toggle("oled-dark", this.settings.oledDark);
+    root.classList.toggle("smooth-scroll", this.settings.smoothScrolling);
 
     this.els.readingPreview.style.fontFamily = readingStack;
     this.els.monoPreview.style.fontFamily = monoStack;
@@ -395,6 +403,7 @@ export class SettingsController {
 
   private syncControls(): void {
     this.els.oledToggle.checked = this.settings.oledDark;
+    this.els.smoothScrollToggle.checked = this.settings.smoothScrolling;
 
     this.syncAccentControls();
     this.syncWidthControls();
@@ -489,6 +498,11 @@ export class SettingsController {
 
     this.els.oledToggle.addEventListener("change", () => {
       this.settings.oledDark = this.els.oledToggle.checked;
+      this.saveAndApply();
+    });
+
+    this.els.smoothScrollToggle.addEventListener("change", () => {
+      this.settings.smoothScrolling = this.els.smoothScrollToggle.checked;
       this.saveAndApply();
     });
 
