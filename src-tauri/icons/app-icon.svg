@@ -1,31 +1,38 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#1E88E5"/>
-      <stop offset="55%" stop-color="#0067C0"/>
-      <stop offset="100%" stop-color="#004C97"/>
+    <linearGradient id="bg" x1="120" y1="80" x2="900" y2="940" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3898FF"/>
+      <stop offset="55%" stop-color="#0072D6"/>
+      <stop offset="100%" stop-color="#0052A8"/>
     </linearGradient>
-    <linearGradient id="sheen" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
-      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.04"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0.12"/>
-    </linearGradient>
-    <linearGradient id="sheet" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="page" x1="256" y1="192" x2="768" y2="832" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#E8F3FF"/>
+      <stop offset="100%" stop-color="#EFF6FF"/>
     </linearGradient>
+    <linearGradient id="fold" x1="592" y1="192" x2="752" y2="352" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B9DCFF"/>
+      <stop offset="100%" stop-color="#8EC5FF"/>
+    </linearGradient>
+    <filter id="softShadow" x="-15%" y="-10%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="18" stdDeviation="24" flood-color="#002D66" flood-opacity="0.28"/>
+    </filter>
   </defs>
-  <!-- Windows 11 Fluent rounded squircle -->
-  <rect x="64" y="64" width="896" height="896" rx="200" ry="200" fill="url(#bg)"/>
-  <rect x="64" y="64" width="896" height="896" rx="200" ry="200" fill="url(#sheen)"/>
-  <rect x="76" y="76" width="872" height="872" rx="188" ry="188" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="8"/>
 
-  <!-- Subtle translucent document card -->
-  <rect x="176" y="232" width="672" height="560" rx="76" ry="76" fill="#FFFFFF" fill-opacity="0.14" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="6"/>
+  <!-- Modern Fluent rounded squircle -->
+  <rect x="64" y="64" width="896" height="896" rx="224" fill="url(#bg)"/>
+  <rect x="70" y="70" width="884" height="884" rx="218" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="10"/>
 
-  <!-- Crisp Markdown M glyph -->
-  <path d="M268 656 V368 H354 L444 484 L534 368 H620 V656 H538 V492 L444 608 L350 492 V656 Z" fill="url(#sheet)"/>
+  <!-- Minimalist white document sheet with subtle folded corner -->
+  <g filter="url(#softShadow)">
+    <path d="M312 192 H596 L756 352 V768 C756 803.3 727.3 832 692 832 H312 C276.7 832 248 803.3 248 768 V256 C248 220.7 276.7 192 312 192 Z" fill="url(#page)"/>
+    <path d="M596 192 V304 C596 330.5 617.5 352 644 352 H756 Z" fill="url(#fold)"/>
+  </g>
 
-  <!-- Downward arrow glyph -->
-  <path d="M718 368 H786 V528 H838 L752 652 L666 528 H718 Z" fill="#90D5FF"/>
+  <!-- Bold, geometric Markdown '#' mark -->
+  <g stroke="#0067C0" stroke-width="48" stroke-linecap="round">
+    <line x1="452" y1="428" x2="416" y2="692"/>
+    <line x1="588" y1="428" x2="552" y2="692"/>
+    <line x1="364" y1="506" x2="640" y2="506"/>
+    <line x1="346" y1="614" x2="622" y2="614"/>
+  </g>
 </svg>

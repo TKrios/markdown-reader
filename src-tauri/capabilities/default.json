@@ -13,6 +13,7 @@
     "core:window:allow-set-theme",
     "core:window:allow-theme",
     "dialog:allow-open",
+    "dialog:allow-save",
     "opener:allow-open-url"
   ]
 }

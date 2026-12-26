@@ -7,7 +7,7 @@
     <link
       rel="icon"
       type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='2' width='20' height='20' rx='5' fill='%230067C0'/%3E%3Cpath d='M5.5 16V8h2.2l2.1 2.8L11.9 8h2.2v8h-2.1v-4.2l-2.2 2.9-2.2-2.9V16H5.5Z' fill='%23fff'/%3E%3Cpath d='M16.2 8h1.8v4h1.4l-2.3 3.2L14.8 12h1.4V8Z' fill='%2390D5FF'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='1.5' y='1.5' width='21' height='21' rx='5.2' fill='%230072D6'/%3E%3Cpath d='M7.5 4.8h6.4l3.6 3.6v9.8a1.5 1.5 0 0 1-1.5 1.5H7.5A1.5 1.5 0 0 1 6 18.2V6.3a1.5 1.5 0 0 1 1.5-1.5Z' fill='%23fff'/%3E%3Cpath d='M13.9 4.8v2.6a1 1 0 0 0 1 1h2.6Z' fill='%23A8D4FF'/%3E%3Cg stroke='%230067C0' stroke-width='1.5' stroke-linecap='round'%3E%3Cline x1='10.6' y1='10.2' x2='9.8' y2='16.4'/%3E%3Cline x1='13.9' y1='10.2' x2='13.1' y2='16.4'/%3E%3Cline x1='8.5' y1='12.1' x2='15.1' y2='12.1'/%3E%3Cline x1='8.1' y1='14.6' x2='14.7' y2='14.6'/%3E%3C/g%3E%3C/svg%3E"
     />
   </head>
   <body>
@@ -16,23 +16,69 @@
       <header id="titlebar" class="titlebar" data-tauri-drag-region>
         <div class="titlebar-left" data-tauri-drag-region>
           <div class="app-logo" aria-hidden="true" data-tauri-drag-region>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
-              <rect x="2" y="2" width="20" height="20" rx="5" fill="url(#tb-grad)" />
-              <path d="M5.5 16V8h2.2l2.1 2.8L11.9 8h2.2v8h-2.1v-4.2l-2.2 2.9-2.2-2.9V16H5.5Z" fill="#fff" />
-              <path d="M16.2 8h1.8v4h1.4l-2.3 3.2L14.8 12h1.4V8Z" fill="#90D5FF" />
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none">
+              <rect x="1.5" y="1.5" width="21" height="21" rx="5.2" fill="url(#tb-grad)" />
+              <path
+                d="M7.5 4.8h6.4l3.6 3.6v9.8a1.5 1.5 0 0 1-1.5 1.5H7.5A1.5 1.5 0 0 1 6 18.2V6.3a1.5 1.5 0 0 1 1.5-1.5Z"
+                fill="#FFFFFF"
+              />
+              <path d="M13.9 4.8v2.6a1 1 0 0 0 1 1h2.6Z" fill="#A8D4FF" />
+              <g stroke="#0067C0" stroke-width="1.5" stroke-linecap="round">
+                <line x1="10.6" y1="10.2" x2="9.8" y2="16.4" />
+                <line x1="13.9" y1="10.2" x2="13.1" y2="16.4" />
+                <line x1="8.5" y1="12.1" x2="15.1" y2="12.1" />
+                <line x1="8.1" y1="14.6" x2="14.7" y2="14.6" />
+              </g>
               <defs>
                 <linearGradient id="tb-grad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-                  <stop stop-color="#1E88E5" />
-                  <stop offset="1" stop-color="#005BA8" />
+                  <stop stop-color="#3898FF" />
+                  <stop offset="1" stop-color="#0052A8" />
                 </linearGradient>
               </defs>
             </svg>
           </div>
           <span id="doc-filename" class="doc-filename" data-tauri-drag-region>Markdown Reader</span>
+          <span id="dirty-dot" class="dirty-dot hidden" title="Unsaved changes" aria-label="Unsaved changes"></span>
           <span id="doc-meta" class="doc-meta hidden" data-tauri-drag-region></span>
         </div>
 
         <div class="titlebar-actions">
+          <!-- 3-Way Read / Split / Edit Mode Switcher -->
+          <div
+            id="mode-switcher"
+            class="segmented-control mode-switcher hidden"
+            role="group"
+            aria-label="Document view mode"
+          >
+            <button
+              type="button"
+              class="seg-text-btn"
+              data-view-mode="read"
+              title="Reader mode (Ctrl+1)"
+              aria-pressed="true"
+            >
+              Read
+            </button>
+            <button
+              type="button"
+              class="seg-text-btn"
+              data-view-mode="split"
+              title="Split editor and live preview (Ctrl+2)"
+              aria-pressed="false"
+            >
+              Split
+            </button>
+            <button
+              type="button"
+              class="seg-text-btn"
+              data-view-mode="edit"
+              title="Markdown source editor (Ctrl+3)"
+              aria-pressed="false"
+            >
+              Edit
+            </button>
+          </div>
+
           <button
             id="btn-open"
             class="fluent-btn subtle-btn"
@@ -45,7 +91,7 @@
             <span>Open</span>
           </button>
 
-          <div class="theme-segmented" role="group" aria-label="Color theme">
+          <div class="segmented-control theme-segmented" role="group" aria-label="Color theme">
             <button
               type="button"
               class="theme-btn"
@@ -84,6 +130,23 @@
             </button>
           </div>
 
+          <button
+            id="btn-settings"
+            class="fluent-btn icon-only-btn"
+            type="button"
+            title="Settings (Ctrl+,)"
+            aria-label="Settings"
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+              <path d="M8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z" />
+              <path
+                fill-rule="evenodd"
+                clip-rule="evenodd"
+                d="M6.55 1.25a.75.75 0 0 1 .72-.55h1.46a.75.75 0 0 1 .72.55l.3 1.07c.36.11.7.25 1.02.42l.97-.55a.75.75 0 0 1 .9.12l1.03 1.03a.75.75 0 0 1 .12.9l-.55.97c.17.32.31.66.42 1.02l1.07.3a.75.75 0 0 1 .55.72v1.46a.75.75 0 0 1-.55.72l-1.07.3c-.11.36-.25.7-.42 1.02l.55.97a.75.75 0 0 1-.12.9l-1.03 1.03a.75.75 0 0 1-.9.12l-.97-.55c-.32.17-.66.31-1.02.42l-.3 1.07a.75.75 0 0 1-.72.55H7.27a.75.75 0 0 1-.72-.55l-.3-1.07a5.5 5.5 0 0 1-1.02-.42l-.97.55a.75.75 0 0 1-.9-.12L2.33 12.6a.75.75 0 0 1-.12-.9l.55-.97a5.5 5.5 0 0 1-.42-1.02l-1.07-.3a.75.75 0 0 1-.55-.72V7.27a.75.75 0 0 1 .55-.72l1.07-.3c.11-.36.25-.7.42-1.02l-.55-.97a.75.75 0 0 1 .12-.9l1.03-1.03a.75.75 0 0 1 .9-.12l.97.55c.32-.17.66-.31 1.02-.42l.3-1.07ZM8 4.75a3.25 3.25 0 1 0 0 6.5 3.25 3.25 0 0 0 0-6.5Z"
+              />
+            </svg>
+          </button>
+
           <div id="window-controls" class="window-controls">
             <button id="win-min" class="caption-btn" type="button" aria-label="Minimize" title="Minimize">
               <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
@@ -113,22 +176,31 @@
         <section id="welcome-screen" class="welcome-screen">
           <div class="welcome-card">
             <div class="welcome-badge" aria-hidden="true">
-              <svg viewBox="0 0 48 48" width="44" height="44" fill="none">
-                <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#wc-grad)" />
-                <path d="M11 32V16h4.2l4.4 5.8L24 16h4.2v16H24v-8.4l-4.4 5.8-4.4-5.8V32H11Z" fill="#fff" />
-                <path d="M32.4 16H36v8h2.8l-4.6 6.4L29.6 24h2.8v-8Z" fill="#90D5FF" />
+              <svg viewBox="0 0 48 48" width="48" height="48" fill="none">
+                <rect x="3" y="3" width="42" height="42" rx="10.5" fill="url(#wc-grad)" />
+                <path
+                  d="M15 9.5h12.8L35 16.7v19.8a3 3 0 0 1-3 3H15a3 3 0 0 1-3-3v-24a3 3 0 0 1 3-3Z"
+                  fill="#FFFFFF"
+                />
+                <path d="M27.8 9.5v5.2a2 2 0 0 0 2 2H35Z" fill="#A8D4FF" />
+                <g stroke="#0067C0" stroke-width="2.6" stroke-linecap="round">
+                  <line x1="21.2" y1="20.2" x2="19.5" y2="32.8" />
+                  <line x1="27.8" y1="20.2" x2="26.1" y2="32.8" />
+                  <line x1="17" y1="24" x2="30.2" y2="24" />
+                  <line x1="16.2" y1="29.1" x2="29.4" y2="29.1" />
+                </g>
                 <defs>
-                  <linearGradient id="wc-grad" x1="2" y1="2" x2="46" y2="46" gradientUnits="userSpaceOnUse">
-                    <stop stop-color="#1E88E5" />
-                    <stop offset="1" stop-color="#00529C" />
+                  <linearGradient id="wc-grad" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+                    <stop stop-color="#3898FF" />
+                    <stop offset="1" stop-color="#0052A8" />
                   </linearGradient>
                 </defs>
               </svg>
             </div>
             <h1 class="welcome-title">Markdown Reader</h1>
             <p class="welcome-subtitle">
-              A fast, native Windows 11 Markdown reader powered by Rust. Drop any
-              <code>.md</code> file onto this window or choose one to start reading.
+              A fast, native Windows 11 Markdown reader and editor powered by Rust. Drop any
+              <code>.md</code> file onto this window or choose one to begin.
             </p>
 
             <div class="welcome-actions">
@@ -136,20 +208,24 @@
                 <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true">
                   <path d="M1.75 2A1.75 1.75 0 0 0 0 3.75v8.5C0 13.216.784 14 1.75 14h12.5A1.75 1.75 0 0 0 16 12.25v-6.5A1.75 1.75 0 0 0 14.25 4H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 2.26 5.55 2 5 2H1.75Z" />
                 </svg>
-                <span>Open Markdown File</span>
+                <span>Open File</span>
                 <kbd class="btn-kbd">Ctrl+O</kbd>
               </button>
+              <button id="btn-welcome-new" class="fluent-btn secondary-btn" type="button">
+                <span>New Document</span>
+              </button>
               <button id="btn-welcome-sample" class="fluent-btn secondary-btn" type="button">
-                <span>View Sample Document</span>
+                <span>View Sample</span>
               </button>
             </div>
 
             <div class="feature-pills" aria-label="Supported Markdown features">
-              <span class="pill">GFM Tables &amp; Tasks</span>
-              <span class="pill">GitHub Alerts</span>
+              <span class="pill">Read / Split / Edit</span>
+              <span class="pill">GFM &amp; Alerts</span>
               <span class="pill">Syntax Highlighting</span>
               <span class="pill">KaTeX Math</span>
               <span class="pill">Mermaid Diagrams</span>
+              <span class="pill">OLED Dark Mode</span>
             </div>
           </div>
         </section>
@@ -159,14 +235,180 @@
           <div class="document-card">
             <div class="doc-header-bar">
               <span id="doc-path" class="doc-path"></span>
-              <button id="btn-home" class="fluent-btn subtle-btn compact-btn" type="button" title="Return to welcome screen">
-                Home
-              </button>
+              <div class="doc-header-actions">
+                <button
+                  id="btn-save"
+                  class="fluent-btn subtle-btn compact-btn"
+                  type="button"
+                  title="Save changes (Ctrl+S)"
+                  disabled
+                >
+                  Save
+                </button>
+                <button
+                  id="btn-save-as"
+                  class="fluent-btn subtle-btn compact-btn"
+                  type="button"
+                  title="Save As (Ctrl+Shift+S)"
+                >
+                  Save As
+                </button>
+                <button
+                  id="btn-home"
+                  class="fluent-btn subtle-btn compact-btn"
+                  type="button"
+                  title="Return to welcome screen"
+                >
+                  Home
+                </button>
+              </div>
             </div>
-            <article id="markdown-body" class="markdown-body"></article>
+
+            <div id="workspace-grid" class="workspace-grid mode-read">
+              <!-- Markdown Source Editor Pane -->
+              <section id="editor-pane" class="editor-pane hidden" aria-label="Markdown editor">
+                <textarea
+                  id="markdown-editor"
+                  class="markdown-editor"
+                  spellcheck="false"
+                  placeholder="Write Markdown here..."
+                  aria-label="Markdown source"
+                ></textarea>
+                <div class="editor-statusbar">
+                  <span id="editor-cursor-status">Ln 1, Col 1</span>
+                  <span class="editor-hints">Tab: 2 spaces · Ctrl+S: Save · Ctrl+E: Read/Edit</span>
+                </div>
+              </section>
+
+              <!-- Rendered Markdown Preview Pane -->
+              <section id="preview-pane" class="preview-pane" aria-label="Markdown preview">
+                <article id="markdown-body" class="markdown-body"></article>
+              </section>
+            </div>
           </div>
         </div>
       </main>
+
+      <!-- Fluent Settings Slide-over Drawer -->
+      <div id="settings-backdrop" class="settings-backdrop hidden" aria-hidden="true">
+        <aside
+          id="settings-drawer"
+          class="settings-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settings-title"
+        >
+          <div class="settings-header">
+            <h2 id="settings-title" class="settings-title">Settings</h2>
+            <button
+              id="btn-settings-close"
+              class="fluent-btn icon-only-btn"
+              type="button"
+              aria-label="Close settings"
+              title="Close (Esc)"
+            >
+              <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+                <path d="M1 1l10 10M11 1L1 11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="settings-body">
+            <!-- Appearance -->
+            <div class="settings-group">
+              <h3 class="settings-group-title">Appearance</h3>
+              <label class="setting-toggle-row" for="setting-oled-dark">
+                <div class="setting-label-col">
+                  <span class="setting-label">OLED Dark Mode</span>
+                  <span class="setting-desc">
+                    Use pure <code>#000000</code> true-black surfaces in Dark and System-Dark themes.
+                  </span>
+                </div>
+                <span class="fluent-switch">
+                  <input id="setting-oled-dark" type="checkbox" />
+                  <span class="fluent-switch-track"></span>
+                </span>
+              </label>
+            </div>
+
+            <!-- Typography -->
+            <div class="settings-group">
+              <h3 class="settings-group-title">Typography</h3>
+
+              <div class="setting-field">
+                <label class="setting-label" for="setting-reading-font">Reading Font</label>
+                <select id="setting-reading-font" class="fluent-select">
+                  <option value="segoe">Segoe UI Variable (Default)</option>
+                  <option value="inter">Inter / Modern Sans</option>
+                  <option value="aptos">Aptos / Calibri</option>
+                  <option value="georgia">Georgia (Serif)</option>
+                  <option value="cambria">Cambria (Serif)</option>
+                  <option value="custom">Custom installed font...</option>
+                </select>
+                <div id="reading-font-custom-row" class="custom-font-row hidden">
+                  <input
+                    id="setting-reading-font-custom"
+                    class="fluent-input"
+                    type="text"
+                    placeholder="e.g. IBM Plex Sans, Literata, Merriweather"
+                  />
+                </div>
+                <p id="reading-font-preview" class="font-preview-sample">
+                  The quick brown fox jumps over the lazy dog. 0123456789
+                </p>
+              </div>
+
+              <div class="setting-field">
+                <div class="setting-slider-header">
+                  <label class="setting-label" for="setting-font-size">Reading Font Size</label>
+                  <span id="setting-font-size-value" class="setting-value-badge">15.5px</span>
+                </div>
+                <input
+                  id="setting-font-size"
+                  class="fluent-range"
+                  type="range"
+                  min="13"
+                  max="20"
+                  step="0.5"
+                  value="15.5"
+                />
+              </div>
+
+              <div class="setting-field">
+                <label class="setting-label" for="setting-mono-font">Monospace Font (Code &amp; Editor)</label>
+                <select id="setting-mono-font" class="fluent-select">
+                  <option value="cascadia">Cascadia Code (Default)</option>
+                  <option value="consolas">Consolas</option>
+                  <option value="jetbrains">JetBrains Mono</option>
+                  <option value="fira">Fira Code</option>
+                  <option value="courier">Courier New</option>
+                  <option value="custom">Custom installed font...</option>
+                </select>
+                <div id="mono-font-custom-row" class="custom-font-row hidden">
+                  <input
+                    id="setting-mono-font-custom"
+                    class="fluent-input"
+                    type="text"
+                    placeholder="e.g. Iosevka, Hack, MesloLGS NF"
+                  />
+                </div>
+                <p id="mono-font-preview" class="font-preview-sample font-preview-mono">
+                  fn render(md: &amp;str) -&gt; String { /* 0O 1lI */ }
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-footer">
+            <button id="btn-settings-reset" class="fluent-btn subtle-btn" type="button">
+              Reset to Defaults
+            </button>
+            <button id="btn-settings-done" class="fluent-btn primary-btn compact-primary" type="button">
+              Done
+            </button>
+          </div>
+        </aside>
+      </div>
 
       <!-- Drag-and-Drop Overlay -->
       <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">

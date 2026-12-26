@@ -11,16 +11,27 @@ use tauri::{Emitter, Manager, State, WebviewWindow};
 
 use crate::markdown::{
     is_markdown_path, render_markdown, resolve_cli_file_arg, resolve_sandboxed_path,
-    RenderedDocument,
+    write_markdown_file, RenderOutput, RenderedDocument,
 };
 use crate::state::AppState;
-use crate::window_effects::apply_window_theme_and_mica;
+use crate::window_effects::{
+    apply_window_theme_and_mica, resolve_effective_theme, ThemeApplyResult,
+};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformInfo {
     pub os: String,
     pub mica_active: bool,
+    pub effective_theme: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedFileInfo {
+    pub file_path: String,
+    pub file_name: String,
+    pub parent_dir: Option<String>,
 }
 
 #[tauri::command]
@@ -58,6 +69,7 @@ fn open_markdown_file(
         parent_dir,
         title,
         html: rendered.html,
+        raw_markdown: source,
         word_count: rendered.word_count,
         reading_time_minutes: rendered.reading_time_minutes,
     })
@@ -79,9 +91,43 @@ fn render_markdown_preview(
         parent_dir: None,
         title,
         html: rendered.html,
+        raw_markdown: source,
         word_count: rendered.word_count,
         reading_time_minutes: rendered.reading_time_minutes,
     }
+}
+
+#[tauri::command]
+fn render_markdown_source(source: String, state: State<'_, AppState>) -> RenderOutput {
+    let has_local_base = state.current_base_dir().is_some();
+    render_markdown(&source, has_local_base)
+}
+
+#[tauri::command]
+fn save_markdown_file(
+    path: String,
+    content: String,
+    state: State<'_, AppState>,
+) -> Result<SavedFileInfo, String> {
+    let target = PathBuf::from(&path);
+    let canonical_path = write_markdown_file(&target, &content)?;
+    state.set_current_file(canonical_path.clone());
+
+    let file_name = canonical_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("Untitled.md")
+        .to_string();
+
+    let parent_dir = canonical_path
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned());
+
+    Ok(SavedFileInfo {
+        file_path: canonical_path.to_string_lossy().into_owned(),
+        file_name,
+        parent_dir,
+    })
 }
 
 #[tauri::command]
@@ -92,10 +138,11 @@ fn get_initial_file(state: State<'_, AppState>) -> Option<String> {
 }
 
 #[tauri::command]
-fn get_platform_info(state: State<'_, AppState>) -> PlatformInfo {
+fn get_platform_info(window: WebviewWindow, state: State<'_, AppState>) -> PlatformInfo {
     PlatformInfo {
         os: std::env::consts::OS.to_string(),
         mica_active: state.mica_active(),
+        effective_theme: resolve_effective_theme(&window, "system"),
     }
 }
 
@@ -104,10 +151,10 @@ fn set_theme_mode(
     mode: String,
     window: WebviewWindow,
     state: State<'_, AppState>,
-) -> bool {
-    let active = apply_window_theme_and_mica(&window, &mode);
-    state.set_mica_active(active);
-    active
+) -> ThemeApplyResult {
+    let result = apply_window_theme_and_mica(&window, &mode);
+    state.set_mica_active(result.mica_active);
+    result
 }
 
 #[tauri::command]
@@ -198,8 +245,8 @@ pub fn run() {
             state.set_initial_file(initial_file);
 
             if let Some(window) = app.get_webview_window("main") {
-                let mica = apply_window_theme_and_mica(&window, "system");
-                state.set_mica_active(mica);
+                let result = apply_window_theme_and_mica(&window, "system");
+                state.set_mica_active(result.mica_active);
             }
 
             Ok(())
@@ -207,6 +254,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_markdown_file,
             render_markdown_preview,
+            render_markdown_source,
+            save_markdown_file,
             get_initial_file,
             get_platform_info,
             set_theme_mode,

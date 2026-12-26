@@ -16,16 +16,35 @@ pub struct RenderedDocument {
     pub parent_dir: Option<String>,
     pub title: String,
     pub html: String,
+    pub raw_markdown: String,
     pub word_count: usize,
     pub reading_time_minutes: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RenderOutput {
     pub html: String,
     pub title: Option<String>,
     pub word_count: usize,
     pub reading_time_minutes: usize,
+}
+
+/// Writes UTF-8 Markdown content to disk and returns the canonicalized path when available.
+pub fn write_markdown_file(path: &Path, content: &str) -> Result<PathBuf, String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            return Err(format!(
+                "Target directory does not exist: {}",
+                parent.display()
+            ));
+        }
+    }
+
+    std::fs::write(path, content)
+        .map_err(|e| format!("Could not save file \"{}\": {e}", path.display()))?;
+
+    Ok(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
 }
 
 /// Returns true if the given path has a recognized Markdown file extension.
@@ -410,6 +429,27 @@ flowchart LR
 
         let resolved = resolve_cli_file_arg(&args);
         assert_eq!(resolved, Some(temp_file.clone()));
+
+        let _ = fs::remove_file(&temp_file);
+    }
+
+    #[test]
+    fn saves_and_reloads_markdown_file_cleanly() {
+        let temp_file = std::env::temp_dir().join("md_reader_save_test.md");
+        let content = "# Saved Title\n\nEdited **content**.\n";
+
+        let saved_path = write_markdown_file(&temp_file, content).expect("save should succeed");
+        let reloaded = fs::read_to_string(&saved_path).expect("reload should succeed");
+        assert_eq!(reloaded, content);
+
+        let rendered = render_markdown(&reloaded, true);
+        assert_eq!(rendered.title.as_deref(), Some("Saved Title"));
+        assert!(rendered.html.contains("<strong>content</strong>"));
+
+        let missing_dir = std::env::temp_dir()
+            .join("md_reader_nonexistent_dir_xyz")
+            .join("file.md");
+        assert!(write_markdown_file(&missing_dir, content).is_err());
 
         let _ = fs::remove_file(&temp_file);
     }

@@ -2,9 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { SAMPLE_FALLBACK_HTML, SAMPLE_FILE_NAME } from "./sample";
+import {
+  SAMPLE_FALLBACK_HTML,
+  SAMPLE_FILE_NAME,
+  SAMPLE_MARKDOWN,
+} from "./sample";
 
 export interface RenderedDocument {
   filePath: string | null;
@@ -12,13 +16,33 @@ export interface RenderedDocument {
   parentDir: string | null;
   title: string;
   html: string;
+  rawMarkdown: string;
   wordCount: number;
   readingTimeMinutes: number;
+}
+
+export interface LiveRenderOutput {
+  html: string;
+  title: string | null;
+  wordCount: number;
+  readingTimeMinutes: number;
+}
+
+export interface SavedFileInfo {
+  filePath: string;
+  fileName: string;
+  parentDir: string | null;
 }
 
 export interface PlatformInfo {
   os: string;
   micaActive: boolean;
+  effectiveTheme: "light" | "dark";
+}
+
+export interface ThemeApplyResult {
+  micaActive: boolean;
+  effectiveTheme: "light" | "dark";
 }
 
 export type ThemeMode = "system" | "light" | "dark";
@@ -29,7 +53,12 @@ export function isTauriRuntime(): boolean {
 
 export async function getPlatformInfo(): Promise<PlatformInfo> {
   if (!isTauriRuntime()) {
-    return { os: "browser", micaActive: false };
+    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    return {
+      os: "browser",
+      micaActive: false,
+      effectiveTheme: prefersDark ? "dark" : "light",
+    };
   }
   return invoke<PlatformInfo>("get_platform_info");
 }
@@ -50,19 +79,16 @@ export async function renderMarkdownPreview(
   fileName: string
 ): Promise<RenderedDocument> {
   if (!isTauriRuntime()) {
-    const isSample = fileName === SAMPLE_FILE_NAME;
-    const html = isSample
-      ? SAMPLE_FALLBACK_HTML
-      : `<pre><code>${escapeHtml(source)}</code></pre>`;
-    const words = source.trim().split(/\s+/).filter(Boolean).length;
+    const live = renderBrowserFallback(source, fileName === SAMPLE_FILE_NAME);
     return {
       filePath: null,
       fileName,
       parentDir: null,
-      title: isSample ? "Welcome to Markdown Reader" : fileName,
-      html,
-      wordCount: words,
-      readingTimeMinutes: Math.max(1, Math.ceil(words / 220)),
+      title: live.title ?? fileName,
+      html: live.html,
+      rawMarkdown: source,
+      wordCount: live.wordCount,
+      readingTimeMinutes: live.readingTimeMinutes,
     };
   }
 
@@ -72,17 +98,47 @@ export async function renderMarkdownPreview(
   });
 }
 
+export async function renderMarkdownSource(
+  source: string
+): Promise<LiveRenderOutput> {
+  if (!isTauriRuntime()) {
+    return renderBrowserFallback(source, source === SAMPLE_MARKDOWN);
+  }
+  return invoke<LiveRenderOutput>("render_markdown_source", { source });
+}
+
+export async function saveMarkdownFile(
+  path: string,
+  content: string
+): Promise<SavedFileInfo> {
+  return invoke<SavedFileInfo>("save_markdown_file", { path, content });
+}
+
 export async function resolveRelativeMarkdown(
   relativeHref: string
 ): Promise<string> {
   return invoke<string>("resolve_relative_markdown", { relativeHref });
 }
 
-export async function setNativeThemeMode(mode: ThemeMode): Promise<boolean> {
+export async function setNativeThemeMode(
+  mode: ThemeMode
+): Promise<ThemeApplyResult | null> {
   if (!isTauriRuntime()) {
-    return false;
+    return null;
   }
-  return invoke<boolean>("set_theme_mode", { mode });
+  return invoke<ThemeApplyResult>("set_theme_mode", { mode });
+}
+
+export async function onNativeThemeChanged(
+  handler: (theme: "light" | "dark") => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const appWindow = getCurrentWindow();
+  return appWindow.onThemeChanged(({ payload }) => {
+    handler(payload === "dark" ? "dark" : "light");
+  });
 }
 
 export async function pickMarkdownFilePath(): Promise<string | null> {
@@ -96,6 +152,25 @@ export async function pickMarkdownFilePath(): Promise<string | null> {
       {
         name: "Markdown",
         extensions: ["md", "markdown", "mdown", "mkd", "mkdn", "mdx", "txt"],
+      },
+    ],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickSaveMarkdownPath(
+  defaultFileName = "Untitled.md"
+): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const selected = await saveDialog({
+    title: "Save Markdown File",
+    defaultPath: defaultFileName,
+    filters: [
+      {
+        name: "Markdown",
+        extensions: ["md", "markdown", "mdown", "mkd"],
       },
     ],
   });
@@ -187,6 +262,79 @@ export async function wireWindowControls(
   await appWindow.onResized(() => {
     void syncMaxIcon();
   });
+}
+
+/**
+ * Lightweight browser-only Markdown renderer used ONLY when previewing the UI
+ * outside Tauri. Inside the desktop app, Rust's `comrak` + `ammonia` handles all rendering.
+ */
+function renderBrowserFallback(
+  source: string,
+  useSampleHtml: boolean
+): LiveRenderOutput {
+  const words = source.trim().split(/\s+/).filter(Boolean).length;
+  const readingTimeMinutes = words === 0 ? 0 : Math.ceil(words / 220);
+
+  if (useSampleHtml) {
+    return {
+      html: SAMPLE_FALLBACK_HTML,
+      title: "Welcome to Markdown Reader",
+      wordCount: words,
+      readingTimeMinutes,
+    };
+  }
+
+  let title: string | null = null;
+  const lines = source.split(/\r?\n/);
+  const parts: string[] = [];
+  let inCode = false;
+  let codeLang = "";
+  let codeLines: string[] = [];
+
+  for (const line of lines) {
+    if (line.startsWith("```")) {
+      if (!inCode) {
+        inCode = true;
+        codeLang = line.slice(3).trim();
+        codeLines = [];
+      } else {
+        const cls = codeLang ? ` class="language-${escapeHtml(codeLang)}"` : "";
+        parts.push(`<pre><code${cls}>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+        inCode = false;
+      }
+      continue;
+    }
+    if (inCode) {
+      codeLines.push(line);
+      continue;
+    }
+
+    const heading = line.match(/^(#{1,6})\s+(.+)$/);
+    if (heading) {
+      const level = heading[1].length;
+      const text = heading[2].trim();
+      if (level === 1 && !title) title = text;
+      parts.push(`<h${level}>${formatInline(text)}</h${level}>`);
+    } else if (/^---+$/.test(line.trim())) {
+      parts.push("<hr />");
+    } else if (line.trim().length > 0) {
+      parts.push(`<p>${formatInline(line)}</p>`);
+    }
+  }
+
+  return {
+    html: parts.join("\n"),
+    title,
+    wordCount: words,
+    readingTimeMinutes,
+  };
+}
+
+function formatInline(text: string): string {
+  return escapeHtml(text)
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*(.+?)\*/g, "<em>$1</em>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>");
 }
 
 function escapeHtml(text: string): string {

@@ -1,0 +1,207 @@
+export type ViewMode = "read" | "split" | "edit";
+
+export interface EditorCallbacks {
+  onLiveContentChange: (content: string) => void;
+  onModeChanged: (mode: ViewMode) => void;
+  onDirtyStateChanged: (isDirty: boolean) => void;
+}
+
+export interface EditorDomElements {
+  modeSwitcher: HTMLElement;
+  modeButtons: NodeListOf<HTMLButtonElement>;
+  documentShell: HTMLElement;
+  workspaceGrid: HTMLElement;
+  editorPane: HTMLElement;
+  previewPane: HTMLElement;
+  textarea: HTMLTextAreaElement;
+  cursorStatus: HTMLElement;
+  dirtyDot: HTMLElement;
+  saveBtn: HTMLButtonElement;
+}
+
+export class EditorController {
+  private els: EditorDomElements;
+  private callbacks: EditorCallbacks;
+  private viewMode: ViewMode = "read";
+  private savedContent = "";
+  private currentContent = "";
+  private filePath: string | null = null;
+  private fileName = "Untitled.md";
+  private debounceTimer: number | null = null;
+  private hasDocument = false;
+
+  constructor(els: EditorDomElements, callbacks: EditorCallbacks) {
+    this.els = els;
+    this.callbacks = callbacks;
+    this.wireEvents();
+  }
+
+  get mode(): ViewMode {
+    return this.viewMode;
+  }
+
+  get isDirty(): boolean {
+    return this.hasDocument && this.currentContent !== this.savedContent;
+  }
+
+  get content(): string {
+    return this.currentContent;
+  }
+
+  get activeFilePath(): string | null {
+    return this.filePath;
+  }
+
+  get activeFileName(): string {
+    return this.fileName;
+  }
+
+  get isOpen(): boolean {
+    return this.hasDocument;
+  }
+
+  loadDocument(options: {
+    filePath: string | null;
+    fileName: string;
+    rawMarkdown: string;
+    initialMode?: ViewMode;
+  }): void {
+    this.clearDebounce();
+    this.hasDocument = true;
+    this.filePath = options.filePath;
+    this.fileName = options.fileName;
+    this.savedContent = options.rawMarkdown;
+    this.currentContent = options.rawMarkdown;
+    this.els.textarea.value = options.rawMarkdown;
+
+    this.els.modeSwitcher.classList.remove("hidden");
+    this.setMode(options.initialMode ?? "read", false);
+    this.syncDirtyUi();
+    this.updateCursorStatus();
+  }
+
+  markSaved(filePath: string, fileName: string): void {
+    this.filePath = filePath;
+    this.fileName = fileName;
+    this.savedContent = this.currentContent;
+    this.syncDirtyUi();
+  }
+
+  closeDocument(): void {
+    this.clearDebounce();
+    this.hasDocument = false;
+    this.filePath = null;
+    this.fileName = "Untitled.md";
+    this.savedContent = "";
+    this.currentContent = "";
+    this.els.textarea.value = "";
+    this.els.modeSwitcher.classList.add("hidden");
+    this.setMode("read", false);
+    this.syncDirtyUi();
+  }
+
+  setMode(next: ViewMode, triggerRenderIfLeavingEdit = true): void {
+    const previous = this.viewMode;
+    this.viewMode = next;
+
+    this.els.modeButtons.forEach((btn) => {
+      const active = btn.dataset.viewMode === next;
+      btn.setAttribute("aria-pressed", String(active));
+    });
+
+    this.els.documentShell.classList.toggle("is-split", next === "split");
+    this.els.workspaceGrid.classList.remove("mode-read", "mode-split", "mode-edit");
+    this.els.workspaceGrid.classList.add(`mode-${next}`);
+
+    this.els.editorPane.classList.toggle("hidden", next === "read");
+    this.els.previewPane.classList.toggle("hidden", next === "edit");
+
+    if (next === "split" || next === "edit") {
+      this.updateCursorStatus();
+      this.els.textarea.focus();
+    }
+
+    if (
+      triggerRenderIfLeavingEdit &&
+      previous === "edit" &&
+      (next === "read" || next === "split")
+    ) {
+      this.clearDebounce();
+      this.callbacks.onLiveContentChange(this.currentContent);
+    }
+
+    this.callbacks.onModeChanged(next);
+  }
+
+  toggleReadEdit(): void {
+    if (!this.hasDocument) return;
+    this.setMode(this.viewMode === "read" ? "edit" : "read");
+  }
+
+  private clearDebounce(): void {
+    if (this.debounceTimer !== null) {
+      window.clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+  }
+
+  private syncDirtyUi(): void {
+    const dirty = this.isDirty;
+    this.els.dirtyDot.classList.toggle("hidden", !dirty);
+    this.els.saveBtn.disabled = !dirty && this.filePath !== null;
+    this.callbacks.onDirtyStateChanged(dirty);
+  }
+
+  private updateCursorStatus(): void {
+    const text = this.els.textarea.value;
+    const pos = this.els.textarea.selectionStart ?? 0;
+    const before = text.slice(0, pos);
+    const lines = before.split("\n");
+    const line = lines.length;
+    const col = lines[lines.length - 1].length + 1;
+    const chars = text.length;
+    this.els.cursorStatus.textContent = `Ln ${line}, Col ${col} · ${chars.toLocaleString()} chars`;
+  }
+
+  private wireEvents(): void {
+    this.els.modeButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const next = btn.dataset.viewMode as ViewMode | undefined;
+        if (next && this.hasDocument) {
+          this.setMode(next);
+        }
+      });
+    });
+
+    this.els.textarea.addEventListener("input", () => {
+      this.currentContent = this.els.textarea.value;
+      this.syncDirtyUi();
+      this.updateCursorStatus();
+
+      if (this.viewMode === "split") {
+        this.clearDebounce();
+        this.debounceTimer = window.setTimeout(() => {
+          this.debounceTimer = null;
+          this.callbacks.onLiveContentChange(this.currentContent);
+        }, 160);
+      }
+    });
+
+    this.els.textarea.addEventListener("keyup", () => this.updateCursorStatus());
+    this.els.textarea.addEventListener("click", () => this.updateCursorStatus());
+
+    // Soft 2-space Tab indentation inside the Markdown editor
+    this.els.textarea.addEventListener("keydown", (event) => {
+      if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        const el = this.els.textarea;
+        const start = el.selectionStart;
+        const end = el.selectionEnd;
+        const value = el.value;
+        el.value = `${value.slice(0, start)}  ${value.slice(end)}`;
+        el.selectionStart = el.selectionEnd = start + 2;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+  }
+}
