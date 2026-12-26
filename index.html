@@ -91,18 +91,56 @@
             <span>Open</span>
           </button>
 
-          <button
-            id="btn-titlebar-new-window"
-            class="fluent-btn icon-only-btn"
-            type="button"
-            title="New Window (Ctrl+Shift+N)"
-            aria-label="New Window"
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
-              <path d="M2.5 2A1.5 1.5 0 0 0 1 3.5v7A1.5 1.5 0 0 0 2.5 12h1v-1.25h-1a.25.25 0 0 1-.25-.25V5h9.5v1h1.25V3.5A1.5 1.5 0 0 0 11.5 2h-9ZM2.25 3.5a.25.25 0 0 1 .25-.25h9a.25.25 0 0 1 .25.25v.25h-9.5V3.5Z" />
-              <path d="M6.5 6.5A1.5 1.5 0 0 0 5 8v4.5A1.5 1.5 0 0 0 6.5 14h7a1.5 1.5 0 0 0 1.5-1.5V8a1.5 1.5 0 0 0-1.5-1.5h-7ZM6.25 8a.25.25 0 0 1 .25-.25h7a.25.25 0 0 1 .25.25v4.5a.25.25 0 0 1-.25.25h-7a.25.25 0 0 1-.25-.25V8Z" />
-            </svg>
-          </button>
+          <div id="titlebar-welcome-actions" class="titlebar-welcome-actions">
+            <button
+              id="btn-titlebar-new-tab"
+              class="fluent-btn icon-only-btn"
+              type="button"
+              title="New Tab (Ctrl+T)"
+              aria-label="New Tab"
+            >
+              <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true">
+                <path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+            </button>
+
+            <button
+              id="btn-titlebar-new-window"
+              class="fluent-btn icon-only-btn"
+              type="button"
+              title="New Window (Ctrl+Shift+N)"
+              aria-label="New Window"
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+                <path d="M2.5 2A1.5 1.5 0 0 0 1 3.5v7A1.5 1.5 0 0 0 2.5 12h1v-1.25h-1a.25.25 0 0 1-.25-.25V5h9.5v1h1.25V3.5A1.5 1.5 0 0 0 11.5 2h-9ZM2.25 3.5a.25.25 0 0 1 .25-.25h9a.25.25 0 0 1 .25.25v.25h-9.5V3.5Z" />
+                <path d="M6.5 6.5A1.5 1.5 0 0 0 5 8v4.5A1.5 1.5 0 0 0 6.5 14h7a1.5 1.5 0 0 0 1.5-1.5V8a1.5 1.5 0 0 0-1.5-1.5h-7ZM6.25 8a.25.25 0 0 1 .25-.25h7a.25.25 0 0 1 .25.25v4.5a.25.25 0 0 1-.25.25h-7a.25.25 0 0 1-.25-.25V8Z" />
+              </svg>
+            </button>
+          </div>
+
+          <div id="window-switcher-wrap" class="window-switcher-wrap hidden">
+            <button
+              id="btn-window-switcher"
+              class="fluent-btn subtle-btn window-switcher-btn"
+              type="button"
+              title="Switch open windows"
+              aria-label="Switch open windows"
+              aria-haspopup="menu"
+              aria-expanded="false"
+            >
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                <path d="M2.5 2A1.5 1.5 0 0 0 1 3.5v7A1.5 1.5 0 0 0 2.5 12h1v-1.25h-1a.25.25 0 0 1-.25-.25V5h9.5v1h1.25V3.5A1.5 1.5 0 0 0 11.5 2h-9ZM2.25 3.5a.25.25 0 0 1 .25-.25h9a.25.25 0 0 1 .25.25v.25h-9.5V3.5Z" />
+                <path d="M6.5 6.5A1.5 1.5 0 0 0 5 8v4.5A1.5 1.5 0 0 0 6.5 14h7a1.5 1.5 0 0 0 1.5-1.5V8a1.5 1.5 0 0 0-1.5-1.5h-7ZM6.25 8a.25.25 0 0 1 .25-.25h7a.25.25 0 0 1 .25.25v4.5a.25.25 0 0 1-.25.25h-7a.25.25 0 0 1-.25-.25V8Z" />
+              </svg>
+              <span id="window-switcher-count" class="window-count-badge">2</span>
+            </button>
+            <div
+              id="window-switcher-menu"
+              class="window-switcher-menu hidden"
+              role="menu"
+              aria-label="Open windows"
+            ></div>
+          </div>
 
           <div class="segmented-control theme-segmented" role="group" aria-label="Color theme">
             <button

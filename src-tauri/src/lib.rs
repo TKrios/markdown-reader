@@ -14,7 +14,7 @@ use crate::markdown::{
     is_markdown_path, render_markdown, resolve_cli_file_arg, resolve_sandboxed_path,
     split_mdimg_request_path, write_markdown_file, RenderOutput, RenderedDocument,
 };
-use crate::state::AppState;
+use crate::state::{compute_cascade_position, AppState};
 use crate::window_effects::{
     apply_window_theme_and_mica, resolve_effective_theme, ThemeApplyResult,
 };
@@ -36,6 +36,14 @@ pub struct SavedFileInfo {
     pub file_name: String,
     pub parent_dir: Option<String>,
     pub base_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenWindowInfo {
+    pub label: String,
+    pub title: String,
+    pub tab_count: usize,
 }
 
 #[tauri::command]
@@ -206,12 +214,92 @@ fn resolve_relative_markdown(
     Ok(resolved.to_string_lossy().into_owned())
 }
 
+fn window_sort_key(label: &str) -> (u8, u64, String) {
+    if label == "main" {
+        return (0, 0, label.to_string());
+    }
+    if let Some(num_str) = label.strip_prefix("win-") {
+        if let Ok(num) = num_str.parse::<u64>() {
+            return (1, num, label.to_string());
+        }
+    }
+    (2, u64::MAX, label.to_string())
+}
+
+fn build_open_windows_list(
+    app: &AppHandle,
+    state: &AppState,
+    exclude_label: Option<&str>,
+) -> Vec<OpenWindowInfo> {
+    let mut list: Vec<OpenWindowInfo> = app
+        .webview_windows()
+        .into_iter()
+        .filter(|(label, _)| exclude_label != Some(label.as_str()))
+        .map(|(label, win)| {
+            let summary = state.window_summary(&label);
+            let title = summary
+                .as_ref()
+                .map(|s| s.title.clone())
+                .filter(|t| !t.trim().is_empty())
+                .or_else(|| win.title().ok())
+                .unwrap_or_else(|| "Markdown Reader".to_string());
+            let tab_count = summary.map(|s| s.tab_count).unwrap_or(0);
+            OpenWindowInfo {
+                label,
+                title,
+                tab_count,
+            }
+        })
+        .collect();
+
+    list.sort_by_key(|w| window_sort_key(&w.label));
+    list
+}
+
+fn broadcast_windows_changed(app: &AppHandle, exclude_label: Option<&str>) {
+    let state = app.state::<AppState>();
+    let list = build_open_windows_list(app, &state, exclude_label);
+    let _ = app.emit("windows-changed", list);
+}
+
+#[tauri::command]
+fn list_open_windows(app: AppHandle, state: State<'_, AppState>) -> Vec<OpenWindowInfo> {
+    build_open_windows_list(&app, &state, None)
+}
+
+#[tauri::command]
+fn update_window_summary(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title: String,
+    tab_count: usize,
+) {
+    state.set_window_summary(window.label(), title, tab_count);
+    broadcast_windows_changed(&app, None);
+}
+
+#[tauri::command]
+fn focus_window(app: AppHandle, label: String) -> Result<(), String> {
+    let target = app
+        .get_webview_window(&label)
+        .ok_or_else(|| format!("Window \"{label}\" is no longer open"))?;
+    let _ = target.unminimize();
+    target
+        .set_focus()
+        .map_err(|e| format!("Could not focus window \"{label}\": {e}"))
+}
+
 #[tauri::command]
 async fn create_new_window(
     app: AppHandle,
+    caller: WebviewWindow,
     state: State<'_, AppState>,
     initial_file: Option<String>,
 ) -> Result<String, String> {
+    const WIN_WIDTH: f64 = 1100.0;
+    const WIN_HEIGHT: f64 = 760.0;
+
     let label = state.next_window_label();
 
     if let Some(path_str) = initial_file {
@@ -221,17 +309,43 @@ async fn create_new_window(
         }
     }
 
-    let window = match WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
+    // Cascade smoothly over the calling window in logical coordinates
+    let cascade_pos = caller.outer_position().ok().map(|pos| {
+        let scale = caller.scale_factor().unwrap_or(1.0).max(0.5);
+        let origin_x = f64::from(pos.x) / scale;
+        let origin_y = f64::from(pos.y) / scale;
+
+        let monitor_bounds = caller.current_monitor().ok().flatten().map(|mon| {
+            let mon_pos = mon.position();
+            let mon_size = mon.size();
+            let mon_scale = mon.scale_factor().max(0.5);
+            (
+                f64::from(mon_pos.x) / mon_scale,
+                f64::from(mon_pos.y) / mon_scale,
+                f64::from(mon_size.width) / mon_scale,
+                f64::from(mon_size.height) / mon_scale,
+            )
+        });
+
+        compute_cascade_position(origin_x, origin_y, WIN_WIDTH, WIN_HEIGHT, monitor_bounds)
+    });
+
+    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
         .title("Markdown Reader")
-        .inner_size(1100.0, 760.0)
+        .inner_size(WIN_WIDTH, WIN_HEIGHT)
         .min_inner_size(640.0, 480.0)
         .decorations(false)
         .transparent(true)
         .shadow(true)
-        .focused(true)
-        .center()
-        .build()
-    {
+        .focused(true);
+
+    builder = if let Some((x, y)) = cascade_pos {
+        builder.position(x, y)
+    } else {
+        builder.center()
+    };
+
+    let window = match builder.build() {
         Ok(win) => win,
         Err(e) => {
             state.take_initial_file_for(&label);
@@ -239,9 +353,11 @@ async fn create_new_window(
         }
     };
 
+    state.set_window_summary(&label, "Markdown Reader".to_string(), 0);
     let result = apply_window_theme_and_mica(&window, "system");
     state.set_mica_active(result.mica_active);
     let _ = window.set_focus();
+    broadcast_windows_changed(&app, None);
 
     Ok(label)
 }
@@ -279,6 +395,14 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                let app = window.app_handle();
+                let label = window.label().to_string();
+                app.state::<AppState>().remove_window_summary(&label);
+                broadcast_windows_changed(app, Some(&label));
+            }
+        })
         .register_uri_scheme_protocol("mdimg", |ctx, request| {
             let app_handle = ctx.app_handle();
             let state = app_handle.state::<AppState>();
@@ -327,6 +451,7 @@ pub fn run() {
 
             let state = app.state::<AppState>();
             state.set_initial_file_for("main", initial_file);
+            state.set_window_summary("main", "Markdown Reader".to_string(), 0);
 
             if let Some(window) = app.get_webview_window("main") {
                 let result = apply_window_theme_and_mica(&window, "system");
@@ -348,7 +473,10 @@ pub fn run() {
             open_default_apps_settings,
             set_theme_mode,
             resolve_relative_markdown,
-            create_new_window
+            create_new_window,
+            list_open_windows,
+            update_window_summary,
+            focus_window
         ])
         .run(tauri::generate_context!())
         .expect("error while running Markdown Reader");

@@ -4,18 +4,24 @@ import "./styles/markdown.css";
 
 import {
   createNewWindow,
+  focusWindow,
+  getCurrentWindowLabel,
   getInitialFile,
   getPlatformInfo,
   isTauriRuntime,
+  listOpenWindows,
   onNativeFileDrop,
   onSingleInstanceOpenFile,
+  onWindowsChanged,
   openMarkdownFile,
   pickMarkdownFilePaths,
   pickSaveMarkdownPath,
   renderMarkdownPreview,
   renderMarkdownSource,
   saveMarkdownFile,
+  updateWindowSummary,
   wireWindowControls,
+  type OpenWindowInfo,
   type RenderedDocument,
 } from "./ts/bridge";
 import { EditorController, type ViewMode } from "./ts/editor";
@@ -48,7 +54,13 @@ const modeSwitcherEl = document.getElementById("mode-switcher") as HTMLElement;
 const modeButtons = document.querySelectorAll<HTMLButtonElement>(".seg-text-btn[data-view-mode]");
 
 const openBtn = document.getElementById("btn-open") as HTMLButtonElement;
+const titlebarWelcomeActionsEl = document.getElementById("titlebar-welcome-actions") as HTMLElement;
+const titlebarNewTabBtn = document.getElementById("btn-titlebar-new-tab") as HTMLButtonElement;
 const titlebarNewWinBtn = document.getElementById("btn-titlebar-new-window") as HTMLButtonElement;
+const windowSwitcherWrapEl = document.getElementById("window-switcher-wrap") as HTMLElement;
+const windowSwitcherBtn = document.getElementById("btn-window-switcher") as HTMLButtonElement;
+const windowSwitcherCountEl = document.getElementById("window-switcher-count") as HTMLElement;
+const windowSwitcherMenuEl = document.getElementById("window-switcher-menu") as HTMLElement;
 const welcomeOpenBtn = document.getElementById("btn-welcome-open") as HTMLButtonElement;
 const welcomeNewBtn = document.getElementById("btn-welcome-new") as HTMLButtonElement;
 const welcomeSampleBtn = document.getElementById("btn-welcome-sample") as HTMLButtonElement;
@@ -68,6 +80,7 @@ const themeButtons = document.querySelectorAll<HTMLButtonElement>(".theme-btn");
 let toastTimer: number | null = null;
 let liveRenderSeq = 0;
 let untitledCounter = 1;
+let openWindowsList: OpenWindowInfo[] = [];
 
 function showToast(message: string, isError = false): void {
   toastEl.textContent = message;
@@ -258,8 +271,96 @@ async function updateLivePreview(source: string): Promise<void> {
   }
 }
 
+function closeWindowSwitcherMenu(): void {
+  windowSwitcherMenuEl.classList.add("hidden");
+  windowSwitcherBtn.setAttribute("aria-expanded", "false");
+}
+
+function renderWindowSwitcher(windows: OpenWindowInfo[]): void {
+  openWindowsList = windows;
+  const count = windows.length;
+  const showSwitcher = count > 1;
+
+  windowSwitcherWrapEl.classList.toggle("hidden", !showSwitcher);
+  windowSwitcherCountEl.textContent = String(count);
+  windowSwitcherBtn.title = `Switch open windows (${count} open)`;
+  windowSwitcherBtn.setAttribute(
+    "aria-label",
+    `Switch open windows (${count} open)`
+  );
+
+  if (!showSwitcher) {
+    closeWindowSwitcherMenu();
+    windowSwitcherMenuEl.innerHTML = "";
+    return;
+  }
+
+  const myLabel = getCurrentWindowLabel();
+  windowSwitcherMenuEl.innerHTML = "";
+
+  const header = document.createElement("div");
+  header.className = "window-switcher-header";
+  header.textContent = `Open Windows (${count})`;
+  windowSwitcherMenuEl.appendChild(header);
+
+  for (const win of windows) {
+    const isCurrent = win.label === myLabel;
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = `window-switcher-item${isCurrent ? " is-current" : ""}`;
+    item.setAttribute("role", "menuitem");
+
+    const main = document.createElement("span");
+    main.className = "window-switcher-item-main";
+
+    const dot = document.createElement("span");
+    dot.className = `window-switcher-dot${isCurrent ? "" : " inactive"}`;
+    dot.setAttribute("aria-hidden", "true");
+
+    const title = document.createElement("span");
+    title.className = "window-switcher-title";
+    title.textContent = win.title || "Markdown Reader";
+
+    main.appendChild(dot);
+    main.appendChild(title);
+
+    const meta = document.createElement("span");
+    meta.className = "window-switcher-meta";
+    if (isCurrent) {
+      meta.textContent = "Current";
+    } else if (win.tabCount > 0) {
+      meta.textContent = win.tabCount === 1 ? "1 tab" : `${win.tabCount} tabs`;
+    } else {
+      meta.textContent = "Welcome";
+    }
+
+    item.appendChild(main);
+    item.appendChild(meta);
+
+    item.addEventListener("click", async () => {
+      closeWindowSwitcherMenu();
+      if (!isCurrent) {
+        try {
+          await focusWindow(win.label);
+        } catch (err) {
+          showToast(String(err), true);
+        }
+      }
+    });
+
+    windowSwitcherMenuEl.appendChild(item);
+  }
+}
+
+function syncWindowSummary(): void {
+  const active = tabBar.activeTab;
+  const title = active ? active.fileName : "Markdown Reader";
+  void updateWindowSummary(title, tabBar.count);
+}
+
 async function renderActiveTab(tab: DocumentTab): Promise<void> {
   tabBar.setActiveId(tab.id);
+  titlebarWelcomeActionsEl.classList.add("hidden");
   docFilenameEl.textContent = tab.fileName;
   updateWordMeta(tab.wordCount, tab.readingTimeMinutes);
 
@@ -294,6 +395,8 @@ async function renderActiveTab(tab: DocumentTab): Promise<void> {
   } else {
     viewportEl.scrollTop = tab.previewScrollTop;
   }
+
+  syncWindowSummary();
 }
 
 async function switchToTab(target: DocumentTab): Promise<void> {
@@ -303,12 +406,14 @@ async function switchToTab(target: DocumentTab): Promise<void> {
 
 function showWelcomeScreen(): void {
   editorController.closeDocument();
+  titlebarWelcomeActionsEl.classList.remove("hidden");
   documentShellEl.classList.add("hidden");
   welcomeScreenEl.classList.remove("hidden");
   docFilenameEl.textContent = "Markdown Reader";
   docMetaEl.classList.add("hidden");
   document.title = "Markdown Reader";
   viewportEl.scrollTop = 0;
+  syncWindowSummary();
 }
 
 async function closeTab(tab: DocumentTab): Promise<void> {
@@ -473,6 +578,7 @@ async function saveCurrentDocument(forceSaveAs = false): Promise<void> {
     docPathEl.textContent = saved.filePath;
     docPathEl.title = saved.filePath;
     tabBar.render();
+    syncWindowSummary();
     showToast(`Saved ${saved.fileName}`);
   } catch (err) {
     showToast(String(err), true);
@@ -560,8 +666,38 @@ async function bootstrap(): Promise<void> {
     void triggerOpenFileDialog();
   });
 
+  titlebarNewTabBtn.addEventListener("click", () => {
+    void createNewDocumentTab();
+  });
+
   titlebarNewWinBtn.addEventListener("click", () => {
     void openFreshWindow();
+  });
+
+  windowSwitcherBtn.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    const isHidden = windowSwitcherMenuEl.classList.contains("hidden");
+    if (isHidden) {
+      const latest = await listOpenWindows();
+      if (latest.length > 0) {
+        renderWindowSwitcher(latest);
+      }
+      if (openWindowsList.length > 1) {
+        windowSwitcherMenuEl.classList.remove("hidden");
+        windowSwitcherBtn.setAttribute("aria-expanded", "true");
+      }
+    } else {
+      closeWindowSwitcherMenu();
+    }
+  });
+
+  document.addEventListener("click", (event) => {
+    if (
+      !windowSwitcherMenuEl.classList.contains("hidden") &&
+      !windowSwitcherWrapEl.contains(event.target as Node)
+    ) {
+      closeWindowSwitcherMenu();
+    }
   });
 
   welcomeOpenBtn.addEventListener("click", () => {
@@ -600,10 +736,17 @@ async function bootstrap(): Promise<void> {
   window.addEventListener("keydown", (event) => {
     const mod = event.ctrlKey || event.metaKey;
 
-    if (event.key === "Escape" && settingsController.isOpen) {
-      event.preventDefault();
-      settingsController.close();
-      return;
+    if (event.key === "Escape") {
+      if (!windowSwitcherMenuEl.classList.contains("hidden")) {
+        event.preventDefault();
+        closeWindowSwitcherMenu();
+        return;
+      }
+      if (settingsController.isOpen) {
+        event.preventDefault();
+        settingsController.close();
+        return;
+      }
     }
 
     if (!mod) return;
@@ -652,10 +795,13 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  // Refresh live Windows system accent colour whenever the window regains focus
+  // Refresh live Windows system accent colour and window list whenever the window regains focus
   window.addEventListener("focus", () => {
     if (settingsController.current.accentMode === "system") {
       void settingsController.refreshSystemAccent();
+    }
+    if (isTauriRuntime()) {
+      void listOpenWindows().then(renderWindowSwitcher);
     }
   });
 
@@ -673,6 +819,11 @@ async function bootstrap(): Promise<void> {
   settingsController.setSystemAccent(platform.systemAccent);
 
   if (isTauriRuntime()) {
+    await onWindowsChanged((windows) => {
+      renderWindowSwitcher(windows);
+    });
+    renderWindowSwitcher(await listOpenWindows());
+
     await onNativeFileDrop({
       onEnter: () => dropOverlayEl.classList.remove("hidden"),
       onLeave: () => dropOverlayEl.classList.add("hidden"),

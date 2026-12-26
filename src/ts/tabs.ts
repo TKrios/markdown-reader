@@ -43,6 +43,7 @@ export class TabBarController {
   private callbacks: TabBarCallbacks;
   private tabs: DocumentTab[] = [];
   private activeId: string | null = null;
+  private suppressNextClick = false;
 
   constructor(els: TabBarElements, callbacks: TabBarCallbacks) {
     this.els = els;
@@ -126,6 +127,20 @@ export class TabBarController {
     return this.activeTab;
   }
 
+  reorderTab(fromIndex: number, toIndex: number): void {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= this.tabs.length ||
+      toIndex >= this.tabs.length
+    ) {
+      return;
+    }
+    const [moved] = this.tabs.splice(fromIndex, 1);
+    this.tabs.splice(toIndex, 0, moved);
+  }
+
   cycleTab(delta: number): DocumentTab | null {
     if (this.tabs.length <= 1 || !this.activeId) {
       return this.activeTab;
@@ -137,6 +152,82 @@ export class TabBarController {
     this.activeId = nextTab.id;
     this.render();
     return nextTab;
+  }
+
+  private wireTabPointerDrag(item: HTMLElement, tab: DocumentTab): void {
+    item.addEventListener("pointerdown", (downEvent) => {
+      if (downEvent.button !== 0 || this.tabs.length <= 1) return;
+      if ((downEvent.target as HTMLElement | null)?.closest(".tab-close-btn")) {
+        return;
+      }
+
+      const startX = downEvent.clientX;
+      let isDragging = false;
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        const dx = moveEvent.clientX - startX;
+        if (!isDragging) {
+          if (Math.abs(dx) < 6) return;
+          isDragging = true;
+          this.suppressNextClick = true;
+          item.classList.add("is-dragging");
+          this.els.list.classList.add("is-reordering");
+        }
+
+        const children = Array.from(
+          this.els.list.querySelectorAll<HTMLElement>(".tab-item")
+        );
+        const currentIndex = children.indexOf(item);
+        if (currentIndex === -1) return;
+
+        let targetIndex = currentIndex;
+        for (let i = 0; i < children.length; i += 1) {
+          if (i === currentIndex) continue;
+          const rect = children[i].getBoundingClientRect();
+          const midX = rect.left + rect.width / 2;
+          if (i < currentIndex && moveEvent.clientX < midX) {
+            targetIndex = i;
+            break;
+          }
+          if (i > currentIndex && moveEvent.clientX > midX) {
+            targetIndex = i;
+          }
+        }
+
+        if (targetIndex !== currentIndex) {
+          this.reorderTab(currentIndex, targetIndex);
+          const referenceNode =
+            targetIndex < currentIndex
+              ? children[targetIndex]
+              : children[targetIndex].nextSibling;
+          this.els.list.insertBefore(item, referenceNode);
+        }
+      };
+
+      const finishDrag = () => {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", finishDrag);
+        window.removeEventListener("pointercancel", finishDrag);
+
+        if (isDragging) {
+          item.classList.remove("is-dragging");
+          this.els.list.classList.remove("is-reordering");
+          // Activate the dragged tab if not already active, then cleanly re-render
+          if (tab.id !== this.activeId) {
+            this.callbacks.onSelectTab(tab);
+          } else {
+            this.render();
+          }
+          window.setTimeout(() => {
+            this.suppressNextClick = false;
+          }, 0);
+        }
+      };
+
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", finishDrag);
+      window.addEventListener("pointercancel", finishDrag);
+    });
   }
 
   render(): void {
@@ -159,6 +250,7 @@ export class TabBarController {
       labelBtn.type = "button";
       labelBtn.className = "tab-select-btn";
       labelBtn.addEventListener("click", () => {
+        if (this.suppressNextClick) return;
         if (tab.id !== this.activeId) {
           this.callbacks.onSelectTab(tab);
         }
@@ -171,6 +263,8 @@ export class TabBarController {
           this.callbacks.onRequestCloseTab(tab);
         }
       });
+
+      this.wireTabPointerDrag(item, tab);
 
       const titleSpan = document.createElement("span");
       titleSpan.className = "tab-label";

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { UnlistenFn } from "@tauri-apps/api/event";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -103,12 +103,62 @@ export async function openDefaultAppsSettings(): Promise<void> {
   await invoke("open_default_apps_settings");
 }
 
+export interface OpenWindowInfo {
+  label: string;
+  title: string;
+  tabCount: number;
+}
+
+export function getCurrentWindowLabel(): string {
+  if (!isTauriRuntime()) {
+    return "main";
+  }
+  return getCurrentWindow().label;
+}
+
 export async function createNewWindow(initialFile?: string): Promise<void> {
   if (!isTauriRuntime()) {
     window.open(window.location.href, "_blank");
     return;
   }
   await invoke("create_new_window", { initialFile: initialFile ?? null });
+}
+
+export async function listOpenWindows(): Promise<OpenWindowInfo[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<OpenWindowInfo[]>("list_open_windows");
+}
+
+export async function updateWindowSummary(
+  title: string,
+  tabCount: number
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("update_window_summary", { title, tabCount });
+}
+
+export async function focusWindow(label: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("focus_window", { label });
+}
+
+export async function onWindowsChanged(
+  handler: (windows: OpenWindowInfo[]) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return listen<OpenWindowInfo[]>("windows-changed", (event) => {
+    if (Array.isArray(event.payload)) {
+      handler(event.payload);
+    }
+  });
 }
 
 export async function getInitialFile(): Promise<string | null> {
