@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -245,7 +245,8 @@ export async function onSingleInstanceOpenFile(
   if (!isTauriRuntime()) {
     return null;
   }
-  return listen<string>("open-file", (event) => {
+  const appWindow = getCurrentWindow();
+  return appWindow.listen<string>("open-file", (event) => {
     if (typeof event.payload === "string" && event.payload.length > 0) {
       handler(event.payload);
     }

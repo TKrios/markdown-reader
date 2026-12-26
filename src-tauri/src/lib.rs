@@ -207,7 +207,7 @@ fn resolve_relative_markdown(
 }
 
 #[tauri::command]
-fn create_new_window(
+async fn create_new_window(
     app: AppHandle,
     state: State<'_, AppState>,
     initial_file: Option<String>,
@@ -221,19 +221,27 @@ fn create_new_window(
         }
     }
 
-    let window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
+    let window = match WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
         .title("Markdown Reader")
         .inner_size(1100.0, 760.0)
         .min_inner_size(640.0, 480.0)
         .decorations(false)
         .transparent(true)
         .shadow(true)
+        .focused(true)
         .center()
         .build()
-        .map_err(|e| format!("Failed to create new window: {e}"))?;
+    {
+        Ok(win) => win,
+        Err(e) => {
+            state.take_initial_file_for(&label);
+            return Err(format!("Failed to create new window: {e}"));
+        }
+    };
 
     let result = apply_window_theme_and_mica(&window, "system");
     state.set_mica_active(result.mica_active);
+    let _ = window.set_focus();
 
     Ok(label)
 }
@@ -257,7 +265,11 @@ pub fn run() {
                 let _ = window.set_focus();
 
                 if let Some(file_path) = resolve_cli_file_arg(&args) {
-                    let _ = window.emit("open-file", file_path.to_string_lossy().into_owned());
+                    let _ = app.emit_to(
+                        window.label(),
+                        "open-file",
+                        file_path.to_string_lossy().into_owned(),
+                    );
                 }
             }
         }));
