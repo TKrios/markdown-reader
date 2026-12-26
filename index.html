@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Markdown Reader</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='2' width='20' height='20' rx='5' fill='%230067C0'/%3E%3Cpath d='M5.5 16V8h2.2l2.1 2.8L11.9 8h2.2v8h-2.1v-4.2l-2.2 2.9-2.2-2.9V16H5.5Z' fill='%23fff'/%3E%3Cpath d='M16.2 8h1.8v4h1.4l-2.3 3.2L14.8 12h1.4V8Z' fill='%2390D5FF'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- Custom Windows 11 Fluent Title Bar -->
+      <header id="titlebar" class="titlebar" data-tauri-drag-region>
+        <div class="titlebar-left" data-tauri-drag-region>
+          <div class="app-logo" aria-hidden="true" data-tauri-drag-region>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
+              <rect x="2" y="2" width="20" height="20" rx="5" fill="url(#tb-grad)" />
+              <path d="M5.5 16V8h2.2l2.1 2.8L11.9 8h2.2v8h-2.1v-4.2l-2.2 2.9-2.2-2.9V16H5.5Z" fill="#fff" />
+              <path d="M16.2 8h1.8v4h1.4l-2.3 3.2L14.8 12h1.4V8Z" fill="#90D5FF" />
+              <defs>
+                <linearGradient id="tb-grad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#1E88E5" />
+                  <stop offset="1" stop-color="#005BA8" />
+                </linearGradient>
+              </defs>
+            </svg>
+          </div>
+          <span id="doc-filename" class="doc-filename" data-tauri-drag-region>Markdown Reader</span>
+          <span id="doc-meta" class="doc-meta hidden" data-tauri-drag-region></span>
+        </div>
+
+        <div class="titlebar-actions">
+          <button
+            id="btn-open"
+            class="fluent-btn subtle-btn"
+            type="button"
+            title="Open Markdown file (Ctrl+O)"
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+              <path d="M1.75 2A1.75 1.75 0 0 0 0 3.75v8.5C0 13.216.784 14 1.75 14h12.5A1.75 1.75 0 0 0 16 12.25v-6.5A1.75 1.75 0 0 0 14.25 4H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 2.26 5.55 2 5 2H1.75ZM1.5 3.75a.25.25 0 0 1 .25-.25H5c.08 0 .15.037.2.1l.9 1.2c.33.44.85.7 1.4.7h6.75a.25.25 0 0 1 .25.25v6.5a.25.25 0 0 1-.25.25H1.75a.25.25 0 0 1-.25-.25v-8.5Z" />
+            </svg>
+            <span>Open</span>
+          </button>
+
+          <div class="theme-segmented" role="group" aria-label="Color theme">
+            <button
+              type="button"
+              class="theme-btn"
+              data-theme-mode="system"
+              title="Follow Windows system theme"
+              aria-label="System theme"
+              aria-pressed="false"
+            >
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                <path d="M1.5 2.5A1.5 1.5 0 0 1 3 1h10a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 13 11H9v1.75h2.25a.625.625 0 1 1 0 1.25h-6.5a.625.625 0 1 1 0-1.25H7V11H3A1.5 1.5 0 0 1 1.5 9.5v-7ZM3 2.25a.25.25 0 0 0-.25.25v7c0 .138.112.25.25.25h10a.25.25 0 0 0 .25-.25v-7a.25.25 0 0 0-.25-.25H3Z" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="theme-btn"
+              data-theme-mode="light"
+              title="Light theme"
+              aria-label="Light theme"
+              aria-pressed="false"
+            >
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                <path d="M8 1a.625.625 0 0 1 .625.625v1.25a.625.625 0 1 1-1.25 0v-1.25A.625.625 0 0 1 8 1Zm0 10.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm0-1.25a2.25 2.25 0 1 1 0-4.5 2.25 2.25 0 0 1 0 4.5Zm0 2.875a.625.625 0 0 1 .625.625v1.25a.625.625 0 1 1-1.25 0v-1.25A.625.625 0 0 1 8 13.125ZM1 8a.625.625 0 0 1 .625-.625h1.25a.625.625 0 1 1 0 1.25h-1.25A.625.625 0 0 1 1 8Zm11.5 0a.625.625 0 0 1 .625-.625h1.25a.625.625 0 1 1 0 1.25h-1.25A.625.625 0 0 1 12.5 8ZM3.05 3.05a.625.625 0 0 1 .884 0l.884.884a.625.625 0 0 1-.884.884l-.884-.884a.625.625 0 0 1 0-.884Zm8.132 8.132a.625.625 0 0 1 .884 0l.884.884a.625.625 0 1 1-.884.884l-.884-.884a.625.625 0 0 1 0-.884Zm1.768-8.132a.625.625 0 0 1 0 .884l-.884.884a.625.625 0 1 1-.884-.884l.884-.884a.625.625 0 0 1 .884 0Zm-8.132 8.132a.625.625 0 0 1 0 .884l-.884.884a.625.625 0 1 1-.884-.884l.884-.884a.625.625 0 0 1 .884 0Z" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="theme-btn"
+              data-theme-mode="dark"
+              title="Dark theme"
+              aria-label="Dark theme"
+              aria-pressed="false"
+            >
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                <path d="M6.4 1.65a.625.625 0 0 1 .27.79A5.25 5.25 0 0 0 13.56 9.33a.625.625 0 0 1 .84.82A6.75 6.75 0 1 1 5.85 1.6a.625.625 0 0 1 .55.05Zm-1.45 1.8a5.5 5.5 0 1 0 7.6 7.6 6.5 6.5 0 0 1-7.6-7.6Z" />
+              </svg>
+            </button>
+          </div>
+
+          <div id="window-controls" class="window-controls">
+            <button id="win-min" class="caption-btn" type="button" aria-label="Minimize" title="Minimize">
+              <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+                <line x1="0" y1="5" x2="10" y2="5" stroke="currentColor" stroke-width="1" />
+              </svg>
+            </button>
+            <button id="win-max" class="caption-btn" type="button" aria-label="Maximize" title="Maximize">
+              <svg id="icon-maximize" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+                <rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1" />
+              </svg>
+              <svg id="icon-restore" class="hidden" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+                <path d="M2.5 2.5V0.5H9.5V7.5H7.5M0.5 2.5H7.5V9.5H0.5V2.5Z" fill="none" stroke="currentColor" stroke-width="1" />
+              </svg>
+            </button>
+            <button id="win-close" class="caption-btn caption-close" type="button" aria-label="Close" title="Close">
+              <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+                <path d="M0.5 0.5L9.5 9.5M9.5 0.5L0.5 9.5" stroke="currentColor" stroke-width="1.1" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Main Scrollable Viewport -->
+      <main id="viewport" class="viewport">
+        <!-- Welcome / Empty State -->
+        <section id="welcome-screen" class="welcome-screen">
+          <div class="welcome-card">
+            <div class="welcome-badge" aria-hidden="true">
+              <svg viewBox="0 0 48 48" width="44" height="44" fill="none">
+                <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#wc-grad)" />
+                <path d="M11 32V16h4.2l4.4 5.8L24 16h4.2v16H24v-8.4l-4.4 5.8-4.4-5.8V32H11Z" fill="#fff" />
+                <path d="M32.4 16H36v8h2.8l-4.6 6.4L29.6 24h2.8v-8Z" fill="#90D5FF" />
+                <defs>
+                  <linearGradient id="wc-grad" x1="2" y1="2" x2="46" y2="46" gradientUnits="userSpaceOnUse">
+                    <stop stop-color="#1E88E5" />
+                    <stop offset="1" stop-color="#00529C" />
+                  </linearGradient>
+                </defs>
+              </svg>
+            </div>
+            <h1 class="welcome-title">Markdown Reader</h1>
+            <p class="welcome-subtitle">
+              A fast, native Windows 11 Markdown reader powered by Rust. Drop any
+              <code>.md</code> file onto this window or choose one to start reading.
+            </p>
+
+            <div class="welcome-actions">
+              <button id="btn-welcome-open" class="fluent-btn primary-btn" type="button">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true">
+                  <path d="M1.75 2A1.75 1.75 0 0 0 0 3.75v8.5C0 13.216.784 14 1.75 14h12.5A1.75 1.75 0 0 0 16 12.25v-6.5A1.75 1.75 0 0 0 14.25 4H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 2.26 5.55 2 5 2H1.75Z" />
+                </svg>
+                <span>Open Markdown File</span>
+                <kbd class="btn-kbd">Ctrl+O</kbd>
+              </button>
+              <button id="btn-welcome-sample" class="fluent-btn secondary-btn" type="button">
+                <span>View Sample Document</span>
+              </button>
+            </div>
+
+            <div class="feature-pills" aria-label="Supported Markdown features">
+              <span class="pill">GFM Tables &amp; Tasks</span>
+              <span class="pill">GitHub Alerts</span>
+              <span class="pill">Syntax Highlighting</span>
+              <span class="pill">KaTeX Math</span>
+              <span class="pill">Mermaid Diagrams</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Active Document Surface -->
+        <div id="document-shell" class="document-shell hidden">
+          <div class="document-card">
+            <div class="doc-header-bar">
+              <span id="doc-path" class="doc-path"></span>
+              <button id="btn-home" class="fluent-btn subtle-btn compact-btn" type="button" title="Return to welcome screen">
+                Home
+              </button>
+            </div>
+            <article id="markdown-body" class="markdown-body"></article>
+          </div>
+        </div>
+      </main>
+
+      <!-- Drag-and-Drop Overlay -->
+      <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+        <div class="drop-frame">
+          <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.75">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="12" y1="18" x2="12" y2="12" />
+            <polyline points="9 15 12 12 15 15" />
+          </svg>
+          <p class="drop-title">Drop Markdown file to open</p>
+          <p class="drop-hint">Supports .md, .markdown, .mdown, and .mkd</p>
+        </div>
+      </div>
+
+      <!-- Non-intrusive Toast Notification -->
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

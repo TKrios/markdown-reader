@@ -1,0 +1,28 @@
+{
+  "name": "markdown-reader",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A modern Windows 11 Markdown reader built with Rust and Tauri v2",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-opener": "^2.7.3",
+    "highlight.js": "^11.13.0",
+    "katex": "^0.19.2",
+    "mermaid": "^13.0.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/katex": "^0.16.8",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

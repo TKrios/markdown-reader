@@ -1,0 +1,416 @@
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use ammonia::UrlRelative;
+use comrak::nodes::{AstNode, NodeValue};
+use comrak::{format_html, parse_document, Arena, Options};
+use serde::Serialize;
+
+const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn", "mdx"];
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderedDocument {
+    pub file_path: Option<String>,
+    pub file_name: String,
+    pub parent_dir: Option<String>,
+    pub title: String,
+    pub html: String,
+    pub word_count: usize,
+    pub reading_time_minutes: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct RenderOutput {
+    pub html: String,
+    pub title: Option<String>,
+    pub word_count: usize,
+    pub reading_time_minutes: usize,
+}
+
+/// Returns true if the given path has a recognized Markdown file extension.
+pub fn is_markdown_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| MARKDOWN_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+/// Extracts the first readable Markdown (or existing file) CLI argument from argv.
+pub fn resolve_cli_file_arg(args: &[String]) -> Option<PathBuf> {
+    for arg in args.iter().skip(1) {
+        if arg.starts_with('-') {
+            continue;
+        }
+        let candidate = PathBuf::from(arg);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Builds the custom `mdimg` protocol URL for a relative local image path.
+pub fn build_local_image_url(relative_path: &str) -> String {
+    let normalized = relative_path.replace('\\', "/");
+    let trimmed = normalized.trim_start_matches("./").trim_start_matches('/');
+    let encoded_segments: Vec<String> = trimmed
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(|segment| urlencoding::encode(segment).into_owned())
+        .collect();
+    let encoded_path = encoded_segments.join("/");
+
+    #[cfg(target_os = "windows")]
+    {
+        format!("http://mdimg.localhost/{encoded_path}")
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        format!("mdimg://localhost/{encoded_path}")
+    }
+}
+
+/// Returns true if the URL is a relative local asset reference rather than a remote/data/anchor URL.
+fn is_relative_local_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('#')
+        || trimmed.starts_with("//")
+        || trimmed.starts_with('/')
+    {
+        return false;
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+    !(lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("data:")
+        || lower.starts_with("mailto:")
+        || lower.starts_with("mdimg:")
+        || lower.starts_with("javascript:"))
+}
+
+/// Safely resolves a requested relative path inside `base_dir`, rejecting any path traversal.
+pub fn resolve_sandboxed_path(base_dir: &Path, relative_request: &str) -> Result<PathBuf, String> {
+    let decoded = urlencoding::decode(relative_request)
+        .map_err(|_| "Invalid URL encoding in asset path".to_string())?;
+    let trimmed = decoded.trim_start_matches('/');
+
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err("Empty or invalid asset path".to_string());
+    }
+
+    let canonical_base = base_dir
+        .canonicalize()
+        .map_err(|e| format!("Failed to resolve document directory: {e}"))?;
+
+    let candidate = canonical_base.join(trimmed);
+    let canonical_target = candidate
+        .canonicalize()
+        .map_err(|e| format!("Asset not found: {e}"))?;
+
+    if !canonical_target.starts_with(&canonical_base) {
+        return Err("Access denied: path escapes document directory".to_string());
+    }
+
+    if !canonical_target.is_file() {
+        return Err("Requested asset is not a file".to_string());
+    }
+
+    Ok(canonical_target)
+}
+
+fn collect_plain_text<'a>(node: &'a AstNode<'a>, out: &mut String) {
+    match &node.data.borrow().value {
+        NodeValue::Text(text) => {
+            out.push_str(text);
+        }
+        NodeValue::Code(code) => {
+            out.push_str(&code.literal);
+        }
+        NodeValue::SoftBreak | NodeValue::LineBreak => {
+            out.push(' ');
+        }
+        NodeValue::CodeBlock(_) => {}
+        _ => {
+            for child in node.children() {
+                collect_plain_text(child, out);
+            }
+            if !out.is_empty() && !out.ends_with(char::is_whitespace) {
+                out.push(' ');
+            }
+        }
+    }
+}
+
+fn build_comrak_options() -> Options<'static> {
+    let mut options = Options::default();
+    options.extension.strikethrough = true;
+    options.extension.table = true;
+    options.extension.autolink = true;
+    options.extension.tasklist = true;
+    options.extension.footnotes = true;
+    options.extension.alerts = true;
+    options.extension.math_dollars = true;
+    options.extension.math_dollars_block = true;
+    options.extension.math_code = true;
+    options.extension.header_id_prefix = Some(String::new());
+    options.extension.front_matter_delimiter = Some("---".to_string());
+    options.render.r#unsafe = true;
+    options
+}
+
+fn sanitize_html(raw_html: &str) -> String {
+    let mut builder = ammonia::Builder::default();
+
+    builder.url_relative(UrlRelative::PassThrough);
+
+    let mut schemes: HashSet<&str> = HashSet::new();
+    schemes.insert("http");
+    schemes.insert("https");
+    schemes.insert("mailto");
+    schemes.insert("mdimg");
+    builder.url_schemes(schemes);
+
+    // Additional semantic/GFM tags common in modern Markdown & GitHub READMEs
+    builder.add_tags([
+        "input", "section", "details", "summary", "kbd", "mark", "picture", "source", "figure",
+        "figcaption",
+    ]);
+
+    // Safe attributes required for GFM alerts, task lists, KaTeX math, footnotes, and syntax highlighting
+    builder.add_generic_attributes([
+        "id",
+        "class",
+        "title",
+        "align",
+        "aria-hidden",
+        "aria-label",
+        "data-math-style",
+        "data-footnotes",
+        "data-footnote-ref",
+        "data-footnote-backref",
+    ]);
+
+    builder.add_tag_attributes("input", ["type", "checked", "disabled"]);
+    builder.add_tag_attributes("img", ["src", "alt", "title", "width", "height", "loading"]);
+    builder.add_tag_attributes("source", ["srcset", "media", "type"]);
+    builder.add_tag_attributes("details", ["open"]);
+    builder.add_tag_attributes("ol", ["start"]);
+    builder.add_tag_attributes("td", ["colspan", "rowspan", "align"]);
+    builder.add_tag_attributes("th", ["colspan", "rowspan", "align"]);
+
+    builder.clean(raw_html).to_string()
+}
+
+/// Renders Markdown into sanitized HTML with GFM extensions, GitHub Alerts, KaTeX math markup,
+/// and rewritten local relative image paths when `has_local_base` is true.
+pub fn render_markdown(source: &str, has_local_base: bool) -> RenderOutput {
+    let arena = Arena::new();
+    let options = build_comrak_options();
+    let root = parse_document(&arena, source, &options);
+
+    let mut first_h1: Option<String> = None;
+
+    for node in root.descendants() {
+        let mut data = node.data.borrow_mut();
+        match &mut data.value {
+            NodeValue::Heading(heading) if heading.level == 1 && first_h1.is_none() => {
+                drop(data);
+                let mut text = String::new();
+                for child in node.children() {
+                    collect_plain_text(child, &mut text);
+                }
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    first_h1 = Some(trimmed.to_string());
+                }
+            }
+            NodeValue::Image(link) if has_local_base && is_relative_local_url(&link.url) => {
+                link.url = build_local_image_url(&link.url);
+            }
+            _ => {}
+        }
+    }
+
+    let mut raw_html = String::new();
+    format_html(root, &options, &mut raw_html).expect("formatting HTML to String cannot fail");
+
+    let sanitized_html = sanitize_html(&raw_html);
+
+    let mut plain_text = String::new();
+    collect_plain_text(root, &mut plain_text);
+    let word_count = plain_text.split_whitespace().count();
+    let reading_time_minutes = if word_count == 0 {
+        0
+    } else {
+        word_count.div_ceil(220)
+    };
+
+    RenderOutput {
+        html: sanitized_html,
+        title: first_h1,
+        word_count,
+        reading_time_minutes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn renders_gfm_table_tasklist_and_strikethrough() {
+        let md = r#"
+# Project Spec
+
+| Feature | Status |
+| --- | --- |
+| Tables | ~~Old~~ Done |
+
+- [x] Finished item
+- [ ] Pending item
+"#;
+        let out = render_markdown(md, false);
+        assert_eq!(out.title.as_deref(), Some("Project Spec"));
+        assert!(out.html.contains("<table>"));
+        assert!(out.html.contains("<del>Old</del>"));
+        assert!(out.html.contains("type=\"checkbox\""));
+        assert!(out.html.contains("checked"));
+        assert!(out.word_count >= 10);
+        assert_eq!(out.reading_time_minutes, 1);
+    }
+
+    #[test]
+    fn renders_all_github_alerts() {
+        let md = r#"
+> [!NOTE]
+> Helpful note.
+
+> [!TIP]
+> Useful tip.
+
+> [!IMPORTANT]
+> Key info.
+
+> [!WARNING]
+> Watch out.
+
+> [!CAUTION]
+> High risk.
+"#;
+        let out = render_markdown(md, false);
+        assert!(out.html.contains("markdown-alert-note"));
+        assert!(out.html.contains("markdown-alert-tip"));
+        assert!(out.html.contains("markdown-alert-important"));
+        assert!(out.html.contains("markdown-alert-warning"));
+        assert!(out.html.contains("markdown-alert-caution"));
+    }
+
+    #[test]
+    fn preserves_inline_and_display_math_and_mermaid() {
+        let md = r#"
+Inline equation: $E = mc^2$
+
+$$
+\int_0^\infty e^{-x^2} dx = \frac{\sqrt{\pi}}{2}
+$$
+
+```mermaid
+flowchart LR
+  A --> B
+```
+"#;
+        let out = render_markdown(md, false);
+        assert!(out.html.contains("data-math-style=\"inline\""));
+        assert!(out.html.contains("data-math-style=\"display\""));
+        assert!(out.html.contains("language-mermaid"));
+    }
+
+    #[test]
+    fn strips_xss_vectors_while_keeping_safe_readme_html() {
+        let md = r#"
+<script>alert('xss')</script>
+
+<img src="https://example.com/pic.png" onerror="alert(1)" alt="safe" />
+
+[Click](javascript:alert(1)) and <a href="javascript:alert(2)">Raw</a>
+
+<details open><summary>More info</summary>Safe content <kbd>Ctrl</kbd></details>
+"#;
+        let out = render_markdown(md, false);
+        assert!(!out.html.contains("<script"));
+        assert!(!out.html.contains("onerror"));
+        assert!(!out.html.contains("javascript:"));
+        assert!(out.html.contains("<details"));
+        assert!(out.html.contains("<summary>More info</summary>"));
+        assert!(out.html.contains("<kbd>Ctrl</kbd>"));
+    }
+
+    #[test]
+    fn rewrites_relative_images_only_when_local_base_is_present() {
+        let md = "![Diagram](<./assets/my diagram.png>)\n![Icon](./assets/icon.png)\n![Remote](https://example.com/a.png)";
+
+        let local = render_markdown(md, true);
+        assert!(local.html.contains("mdimg.localhost/assets/my%20diagram.png")
+            || local.html.contains("mdimg://localhost/assets/my%20diagram.png"));
+        assert!(local.html.contains("mdimg.localhost/assets/icon.png")
+            || local.html.contains("mdimg://localhost/assets/icon.png"));
+        assert!(local.html.contains("https://example.com/a.png"));
+
+        let remote_only = render_markdown(md, false);
+        assert!(!remote_only.html.contains("mdimg"));
+    }
+
+    #[test]
+    fn sandboxed_path_resolver_blocks_traversal() {
+        let temp_root = std::env::temp_dir().join("md_reader_sandbox_test");
+        let docs_dir = temp_root.join("docs");
+        let assets_dir = docs_dir.join("assets");
+        let _ = fs::remove_dir_all(&temp_root);
+        fs::create_dir_all(&assets_dir).unwrap();
+
+        let allowed_file = assets_dir.join("pic.png");
+        let secret_file = temp_root.join("secret.txt");
+        fs::write(&allowed_file, b"png").unwrap();
+        fs::write(&secret_file, b"secret").unwrap();
+
+        let ok = resolve_sandboxed_path(&docs_dir, "assets/pic.png");
+        assert!(ok.is_ok());
+        assert_eq!(ok.unwrap(), allowed_file.canonicalize().unwrap());
+
+        let escaped = resolve_sandboxed_path(&docs_dir, "../secret.txt");
+        assert!(escaped.is_err());
+
+        let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn detects_markdown_extensions_case_insensitively() {
+        assert!(is_markdown_path(Path::new("README.MD")));
+        assert!(is_markdown_path(Path::new("notes.markdown")));
+        assert!(is_markdown_path(Path::new("doc.mkd")));
+        assert!(!is_markdown_path(Path::new("image.png")));
+        assert!(!is_markdown_path(Path::new("no_extension")));
+    }
+
+    #[test]
+    fn extracts_cli_file_arg_skipping_flags() {
+        let temp_file = std::env::temp_dir().join("md_reader_cli_test.md");
+        fs::write(&temp_file, "# Hello").unwrap();
+
+        let args = vec![
+            "markdown-reader.exe".to_string(),
+            "--flag".to_string(),
+            temp_file.to_string_lossy().into_owned(),
+        ];
+
+        let resolved = resolve_cli_file_arg(&args);
+        assert_eq!(resolved, Some(temp_file.clone()));
+
+        let _ = fs::remove_file(&temp_file);
+    }
+}

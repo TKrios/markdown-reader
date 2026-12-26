@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E88E5"/>
+      <stop offset="55%" stop-color="#0067C0"/>
+      <stop offset="100%" stop-color="#004C97"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.12"/>
+    </linearGradient>
+    <linearGradient id="sheet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E8F3FF"/>
+    </linearGradient>
+  </defs>
+  <!-- Windows 11 Fluent rounded squircle -->
+  <rect x="64" y="64" width="896" height="896" rx="200" ry="200" fill="url(#bg)"/>
+  <rect x="64" y="64" width="896" height="896" rx="200" ry="200" fill="url(#sheen)"/>
+  <rect x="76" y="76" width="872" height="872" rx="188" ry="188" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="8"/>
+
+  <!-- Subtle translucent document card -->
+  <rect x="176" y="232" width="672" height="560" rx="76" ry="76" fill="#FFFFFF" fill-opacity="0.14" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="6"/>
+
+  <!-- Crisp Markdown M glyph -->
+  <path d="M268 656 V368 H354 L444 484 L534 368 H620 V656 H538 V492 L444 608 L350 492 V656 Z" fill="url(#sheet)"/>
+
+  <!-- Downward arrow glyph -->
+  <path d="M718 368 H786 V528 H838 L752 652 L666 528 H718 Z" fill="#90D5FF"/>
+</svg>
