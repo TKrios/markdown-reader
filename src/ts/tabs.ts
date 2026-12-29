@@ -17,6 +17,7 @@ export interface DocumentTab {
   previewScrollTop: number;
   editorScrollTop: number;
   isSample: boolean;
+  isStartupUntitled?: boolean;
 }
 
 export interface TabDetachCoords {
@@ -171,6 +172,21 @@ export class TabBarController {
       id: `tab-${nextTabId++}`,
     };
     this.tabs.push(tab);
+    this.activeId = tab.id;
+    this.render();
+    return tab;
+  }
+
+  replaceTab(tabId: string, input: Omit<DocumentTab, "id">): DocumentTab {
+    const idx = this.tabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) {
+      return this.createTab(input);
+    }
+    const tab: DocumentTab = {
+      ...input,
+      id: `tab-${nextTabId++}`,
+    };
+    this.tabs[idx] = tab;
     this.activeId = tab.id;
     this.render();
     return tab;

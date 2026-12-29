@@ -35,6 +35,7 @@ export interface AppSettings {
   splitSyncScroll: boolean;
   alwaysShowTabBar: boolean;
   showWelcomeSampleButton: boolean;
+  openNewDocumentOnStartup: boolean;
   uiScale: number;
 }
 
@@ -61,6 +62,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   splitSyncScroll: true,
   alwaysShowTabBar: false,
   showWelcomeSampleButton: true,
+  openNewDocumentOnStartup: false,
   uiScale: 100,
 };
 
@@ -155,6 +157,7 @@ export interface SettingsDomElements {
   alwaysShowTabBarToggle: HTMLInputElement;
   // Welcome screen
   welcomeSampleToggle: HTMLInputElement;
+  openNewDocumentOnStartupToggles: HTMLInputElement[];
   // Typography
   readingSelect: HTMLSelectElement;
   readingCustomRow: HTMLElement;
@@ -410,6 +413,10 @@ export class SettingsController {
           typeof parsed.showWelcomeSampleButton === "boolean"
             ? parsed.showWelcomeSampleButton
             : DEFAULT_SETTINGS.showWelcomeSampleButton,
+        openNewDocumentOnStartup:
+          typeof parsed.openNewDocumentOnStartup === "boolean"
+            ? parsed.openNewDocumentOnStartup
+            : DEFAULT_SETTINGS.openNewDocumentOnStartup,
         uiScale:
           typeof parsed.uiScale === "number" &&
           parsed.uiScale >= UI_SCALE_MIN &&
@@ -592,6 +599,9 @@ export class SettingsController {
     this.els.splitSyncScrollToggle.checked = this.settings.splitSyncScroll;
     this.els.alwaysShowTabBarToggle.checked = this.settings.alwaysShowTabBar;
     this.els.welcomeSampleToggle.checked = this.settings.showWelcomeSampleButton;
+    for (const toggle of this.els.openNewDocumentOnStartupToggles) {
+      toggle.checked = this.settings.openNewDocumentOnStartup;
+    }
 
     this.syncAccentControls();
     this.syncScaleControls();
@@ -647,6 +657,11 @@ export class SettingsController {
           this.settings.showWelcomeSampleButton !==
           DEFAULT_SETTINGS.showWelcomeSampleButton
         );
+      case "openNewDocumentOnStartup":
+        return (
+          this.settings.openNewDocumentOnStartup !==
+          DEFAULT_SETTINGS.openNewDocumentOnStartup
+        );
       case "readingFont":
         return this.settings.readingFontPreset !== DEFAULT_SETTINGS.readingFontPreset;
       case "readingFontSize":
@@ -691,6 +706,10 @@ export class SettingsController {
       case "showWelcomeSampleButton":
         this.settings.showWelcomeSampleButton =
           DEFAULT_SETTINGS.showWelcomeSampleButton;
+        break;
+      case "openNewDocumentOnStartup":
+        this.settings.openNewDocumentOnStartup =
+          DEFAULT_SETTINGS.openNewDocumentOnStartup;
         break;
       case "readingFont":
         this.settings.readingFontPreset = DEFAULT_SETTINGS.readingFontPreset;
@@ -810,6 +829,13 @@ export class SettingsController {
       this.settings.showWelcomeSampleButton = this.els.welcomeSampleToggle.checked;
       this.saveAndApply();
     });
+
+    for (const toggle of this.els.openNewDocumentOnStartupToggles) {
+      toggle.addEventListener("change", () => {
+        this.settings.openNewDocumentOnStartup = toggle.checked;
+        this.saveAndApply();
+      });
+    }
 
     // Accent mode & custom color controls
     this.els.accentModeButtons.forEach((btn) => {

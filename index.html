@@ -329,6 +329,19 @@
                 <span>View Sample</span>
               </button>
             </div>
+
+            <div class="welcome-startup-option">
+              <label class="welcome-startup-label" for="welcome-open-new-doc-startup">
+                <span class="welcome-startup-title">Open new document on startup</span>
+                <span class="welcome-startup-desc">
+                  Skip the welcome screen and start in a blank document, like Notepad.
+                </span>
+              </label>
+              <label class="fluent-switch">
+                <input id="welcome-open-new-doc-startup" type="checkbox" />
+                <span class="fluent-switch-track"></span>
+              </label>
+            </div>
           </div>
         </section>
 
@@ -911,9 +924,35 @@
               </div>
             </div>
 
-            <!-- Welcome Screen -->
+            <!-- Startup & Welcome -->
             <div class="settings-group">
-              <h3 class="settings-group-title">Welcome Screen</h3>
+              <h3 class="settings-group-title">Startup &amp; Welcome</h3>
+              <div class="setting-toggle-row">
+                <label class="setting-label-col" for="setting-open-new-doc-startup">
+                  <span class="setting-label">Open New Document on Startup</span>
+                  <span class="setting-desc">
+                    Skip the welcome screen on launch and new windows, and close the window when closing the last tab.
+                  </span>
+                </label>
+                <div class="setting-toggle-controls">
+                  <button
+                    type="button"
+                    class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                    data-reset-setting="openNewDocumentOnStartup"
+                    title="Revert Open New Document on Startup to default"
+                    aria-label="Revert Open New Document on Startup to default"
+                  >
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3.5 6.5H1.5V2.5" />
+                      <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                    </svg>
+                  </button>
+                  <label class="fluent-switch">
+                    <input id="setting-open-new-doc-startup" type="checkbox" />
+                    <span class="fluent-switch-track"></span>
+                  </label>
+                </div>
+              </div>
               <div class="setting-toggle-row">
                 <label class="setting-label-col" for="setting-welcome-sample">
                   <span class="setting-label">Show "View Sample" Button</span>

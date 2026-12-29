@@ -690,7 +690,7 @@ html.smooth-scroll .settings-body {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
-  padding: 40px 36px 38px;
+  padding: 40px 36px 32px;
   text-align: center;
 }
 
@@ -735,6 +735,40 @@ html.smooth-scroll .settings-body {
   flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 0;
+}
+
+.welcome-startup-option {
+  margin-top: 24px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card-secondary);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  text-align: left;
+}
+
+.welcome-startup-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.welcome-startup-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.welcome-startup-desc {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
 }
 
 /* Document Surface & Read / Split / Edit Workspace */

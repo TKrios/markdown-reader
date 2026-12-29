@@ -241,6 +241,10 @@ const settingsController = new SettingsController(
     splitSyncScrollToggle: document.getElementById("setting-split-sync-scroll") as HTMLInputElement,
     alwaysShowTabBarToggle: document.getElementById("setting-always-show-tabbar") as HTMLInputElement,
     welcomeSampleToggle: document.getElementById("setting-welcome-sample") as HTMLInputElement,
+    openNewDocumentOnStartupToggles: [
+      document.getElementById("setting-open-new-doc-startup") as HTMLInputElement,
+      document.getElementById("welcome-open-new-doc-startup") as HTMLInputElement,
+    ],
     readingSelect: document.getElementById("setting-reading-font") as HTMLSelectElement,
     readingCustomRow: document.getElementById("reading-font-custom-row") as HTMLElement,
     readingCustomInput: document.getElementById("setting-reading-font-custom") as HTMLInputElement,
@@ -277,7 +281,7 @@ const settingsController = new SettingsController(
     unsavedDialog.confirm({
       title: "Reset settings to defaults?",
       message:
-        "All appearance, layout, and typography settings will be restored to their default values.",
+        "All appearance, layout, typography, and startup settings will be restored to their default values.",
       confirmLabel: "Reset",
       cancelLabel: "Cancel",
     })
@@ -291,6 +295,9 @@ welcomeSampleBtn.classList.toggle(
   "hidden",
   !settingsController.current.showWelcomeSampleButton
 );
+if (settingsController.current.openNewDocumentOnStartup) {
+  welcomeScreenEl.classList.add("hidden");
+}
 
 const themeController = new ThemeController(themeButtons, (effectiveTheme) => {
   settingsController.setEffectiveTheme(effectiveTheme);
@@ -1283,6 +1290,31 @@ async function detachTabIntoNewWindow(
   }
 }
 
+function getReplaceableStartupTab(): DocumentTab | null {
+  if (tabBar.count !== 1) return null;
+  const onlyTab = tabBar.allTabs[0];
+  if (
+    !onlyTab ||
+    !onlyTab.isStartupUntitled ||
+    onlyTab.filePath !== null ||
+    onlyTab.isSample ||
+    tabBar.isTabDirty(onlyTab)
+  ) {
+    return null;
+  }
+  return onlyTab;
+}
+
+function replaceStartupTab(
+  replaceable: DocumentTab,
+  input: Omit<DocumentTab, "id">
+): DocumentTab {
+  if (replaceable.fileName === "Untitled.md" && untitledCounter === 2) {
+    untitledCounter = 1;
+  }
+  return tabBar.replaceTab(replaceable.id, input);
+}
+
 async function openDetachedTabPayload(payload: DetachedTabPayload): Promise<void> {
   try {
     snapshotActiveTab();
@@ -1302,7 +1334,7 @@ async function openDetachedTabPayload(payload: DetachedTabPayload): Promise<void
         ? payload.viewMode
         : "read";
 
-    const tab = tabBar.createTab({
+    const tabInput: Omit<DocumentTab, "id"> = {
       filePath: payload.filePath,
       fileName: payload.fileName,
       parentDir: payload.parentDir,
@@ -1317,7 +1349,13 @@ async function openDetachedTabPayload(payload: DetachedTabPayload): Promise<void
       previewScrollTop: payload.previewScrollTop,
       editorScrollTop: payload.editorScrollTop,
       isSample: payload.isSample,
-    });
+      isStartupUntitled: false,
+    };
+
+    const replaceable = getReplaceableStartupTab();
+    const tab = replaceable
+      ? replaceStartupTab(replaceable, tabInput)
+      : tabBar.createTab(tabInput);
 
     await renderActiveTab(tab);
   } catch (err) {
@@ -1353,6 +1391,15 @@ async function closeTab(tab: DocumentTab): Promise<void> {
   const nextActive = tabBar.removeTab(tab.id);
   if (nextActive) {
     await renderActiveTab(nextActive);
+  } else if (
+    settingsController.current.openNewDocumentOnStartup &&
+    isTauriRuntime()
+  ) {
+    try {
+      await closeCurrentWindow();
+    } catch {
+      showWelcomeScreen();
+    }
   } else {
     showWelcomeScreen();
   }
@@ -1360,7 +1407,12 @@ async function closeTab(tab: DocumentTab): Promise<void> {
 
 async function openRenderedDocumentInTab(
   doc: RenderedDocument,
-  options: { initialMode?: ViewMode; isSample?: boolean } = {}
+  options: {
+    initialMode?: ViewMode;
+    isSample?: boolean;
+    isStartupUntitled?: boolean;
+    replaceStartupUntitled?: boolean;
+  } = {}
 ): Promise<void> {
   snapshotActiveTab();
 
@@ -1379,7 +1431,7 @@ async function openRenderedDocumentInTab(
     }
   }
 
-  const tab = tabBar.createTab({
+  const tabInput: Omit<DocumentTab, "id"> = {
     filePath: doc.filePath,
     fileName: doc.fileName,
     parentDir: doc.parentDir,
@@ -1394,19 +1446,33 @@ async function openRenderedDocumentInTab(
     previewScrollTop: 0,
     editorScrollTop: 0,
     isSample: Boolean(options.isSample),
-  });
+    isStartupUntitled: Boolean(options.isStartupUntitled),
+  };
+
+  const shouldReplace = options.replaceStartupUntitled ?? true;
+  const replaceable = shouldReplace ? getReplaceableStartupTab() : null;
+  const tab = replaceable
+    ? replaceStartupTab(replaceable, tabInput)
+    : tabBar.createTab(tabInput);
 
   await renderActiveTab(tab);
 }
 
-async function createNewDocumentTab(): Promise<void> {
+async function createNewDocumentTab(
+  options: { isStartupUntitled?: boolean } = {}
+): Promise<void> {
   const name =
     untitledCounter === 1 ? "Untitled.md" : `Untitled-${untitledCounter}.md`;
   untitledCounter += 1;
 
-  const starter = "# Untitled\n\n";
+  const starter = "";
   const doc = await renderMarkdownPreview(starter, name);
-  await openRenderedDocumentInTab(doc, { initialMode: "split", isSample: false });
+  await openRenderedDocumentInTab(doc, {
+    initialMode: "split",
+    isSample: false,
+    isStartupUntitled: Boolean(options.isStartupUntitled),
+    replaceStartupUntitled: false,
+  });
 }
 
 async function loadFilesFromPaths(paths: string[]): Promise<void> {
@@ -1469,6 +1535,7 @@ async function saveTab(
     URL.revokeObjectURL(url);
 
     tab.savedMarkdown = content;
+    tab.isStartupUntitled = false;
     if (isActive && editorController.isOpen) {
       editorController.markSaved(tab.filePath ?? tab.fileName, tab.fileName);
     }
@@ -1498,6 +1565,7 @@ async function saveTab(
     tab.parentDir = saved.parentDir;
     tab.baseId = saved.baseId;
     tab.isSample = false;
+    tab.isStartupUntitled = false;
     tab.rawMarkdown = content;
     tab.savedMarkdown = content;
 
@@ -2203,10 +2271,33 @@ async function bootstrap(): Promise<void> {
       const initialFile = await getInitialFile();
       if (initialFile) {
         await loadFilesFromPaths([initialFile]);
+      } else if (
+        tabBar.count === 0 &&
+        settingsController.current.openNewDocumentOnStartup
+      ) {
+        try {
+          await createNewDocumentTab({ isStartupUntitled: true });
+        } catch (err) {
+          showToast(`Could not create new document: ${String(err)}`, true);
+        }
       }
     }
   } else {
     wireBrowserFallbackDragDrop();
+    if (
+      tabBar.count === 0 &&
+      settingsController.current.openNewDocumentOnStartup
+    ) {
+      try {
+        await createNewDocumentTab({ isStartupUntitled: true });
+      } catch (err) {
+        showToast(`Could not create new document: ${String(err)}`, true);
+      }
+    }
+  }
+
+  if (tabBar.count === 0) {
+    showWelcomeScreen();
   }
 }
 
