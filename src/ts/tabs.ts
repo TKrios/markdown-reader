@@ -34,6 +34,7 @@ export interface TabContextMenuCoords {
 export interface TabBarCallbacks {
   onSelectTab: (tab: DocumentTab) => void;
   onRequestCloseTab: (tab: DocumentTab) => void;
+  onRequestCloseWelcomeTab?: () => void;
   onNewTab: () => void;
   onNewWindow?: () => void;
   onDetachTab?: (tab: DocumentTab, coords: TabDetachCoords) => void;
@@ -129,7 +130,7 @@ export class TabBarController {
     });
 
     this.wireTabBarScrolling();
-    this.syncVisibility();
+    this.render();
   }
 
   get allTabs(): readonly DocumentTab[] {
@@ -149,6 +150,10 @@ export class TabBarController {
     return this.alwaysShowBar || this.tabs.length > 1;
   }
 
+  get isWelcomeTabVisible(): boolean {
+    return this.tabs.length === 0 && this.isBarVisible && this.welcomeVisible;
+  }
+
   setAlwaysShowBar(enabled: boolean): void {
     if (this.alwaysShowBar === enabled) return;
     this.alwaysShowBar = enabled;
@@ -156,7 +161,6 @@ export class TabBarController {
   }
 
   setWelcomeVisible(visible: boolean): void {
-    if (this.welcomeVisible === visible) return;
     this.welcomeVisible = visible;
     this.render();
   }
@@ -1242,7 +1246,29 @@ export class TabBarController {
         titleSpan.textContent = "Welcome";
         labelWrap.appendChild(titleSpan);
 
+        const handleCloseWelcome = () => {
+          if (this.callbacks.onRequestCloseWelcomeTab) {
+            this.callbacks.onRequestCloseWelcomeTab();
+          } else {
+            this.callbacks.onNewTab();
+          }
+        };
+
+        wireMiddleClickClose(welcomeItem, handleCloseWelcome);
+
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "tab-close-btn";
+        closeBtn.title = "Close Welcome (opens a new tab)";
+        closeBtn.setAttribute("aria-label", "Close Welcome tab");
+        closeBtn.innerHTML = `<svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`;
+        closeBtn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          handleCloseWelcome();
+        });
+
         welcomeItem.appendChild(labelWrap);
+        welcomeItem.appendChild(closeBtn);
         this.els.list.appendChild(welcomeItem);
       }
       this.scheduleOverflowUpdate();

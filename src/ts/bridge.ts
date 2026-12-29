@@ -64,6 +64,7 @@ export interface PlatformInfo {
   effectiveTheme: "light" | "dark";
   systemAccent: string | null;
   isFocused: boolean;
+  appVersion: string;
 }
 
 export interface ThemeApplyResult {
@@ -100,6 +101,7 @@ export async function getPlatformInfo(): Promise<PlatformInfo> {
       effectiveTheme: prefersDark ? "dark" : "light",
       systemAccent: null,
       isFocused: document.hasFocus(),
+      appVersion: __APP_VERSION__,
     };
   }
   return invoke<PlatformInfo>("get_platform_info");

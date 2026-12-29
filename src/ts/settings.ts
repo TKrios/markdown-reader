@@ -12,6 +12,7 @@ import {
   getSpellcheckInfo,
   getSystemAccentColor,
   openDefaultAppsSettings,
+  openExternalUrl,
   registerFileAssociations,
   removeCustomDictionaryWord,
   setWindowZoom,
@@ -195,6 +196,9 @@ export interface SettingsDomElements {
   assocDetailText: HTMLElement;
   assocRegisterBtn: HTMLButtonElement;
   assocOpenDefaultsBtn: HTMLButtonElement;
+  // About
+  appVersionLabel: HTMLElement;
+  githubLink: HTMLAnchorElement;
   // Per-setting revert buttons
   resetSettingButtons: NodeListOf<HTMLButtonElement>;
 }
@@ -228,6 +232,7 @@ export class SettingsController {
     this.onCustomDictionaryChanged = onCustomDictionaryChanged;
     this.settings = this.load();
     this.lastSerialized = JSON.stringify(this.settings);
+    this.setAppVersion(__APP_VERSION__);
     this.buildAccentSwatches();
     this.wireEvents();
     this.syncControls();
@@ -240,6 +245,11 @@ export class SettingsController {
 
   get isOpen(): boolean {
     return !this.els.backdrop.classList.contains("hidden");
+  }
+
+  setAppVersion(version: string): void {
+    const cleaned = version.trim().replace(/^v+/i, "");
+    this.els.appVersionLabel.textContent = cleaned ? `v${cleaned}` : "v0.0.0";
   }
 
   setEffectiveTheme(theme: "light" | "dark"): void {
@@ -1270,6 +1280,15 @@ export class SettingsController {
     this.els.assocOpenDefaultsBtn.addEventListener("click", async () => {
       try {
         await openDefaultAppsSettings();
+      } catch (err) {
+        this.onNotify(String(err), true);
+      }
+    });
+
+    this.els.githubLink.addEventListener("click", async (event) => {
+      event.preventDefault();
+      try {
+        await openExternalUrl(this.els.githubLink.href);
       } catch (err) {
         this.onNotify(String(err), true);
       }

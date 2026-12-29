@@ -301,6 +301,8 @@ const settingsController = new SettingsController(
     assocDetailText: document.getElementById("assoc-detail-text") as HTMLElement,
     assocRegisterBtn: document.getElementById("btn-assoc-register") as HTMLButtonElement,
     assocOpenDefaultsBtn: document.getElementById("btn-assoc-defaults") as HTMLButtonElement,
+    appVersionLabel: document.getElementById("settings-app-version") as HTMLElement,
+    githubLink: document.getElementById("settings-github-link") as HTMLAnchorElement,
     resetSettingButtons: document.querySelectorAll<HTMLButtonElement>("[data-reset-setting]"),
   },
   (settings) => {
@@ -380,6 +382,9 @@ const tabBar = new TabBarController(
     },
     onRequestCloseTab: (tab) => {
       void closeTab(tab);
+    },
+    onRequestCloseWelcomeTab: () => {
+      void createNewDocumentTab();
     },
     onNewTab: () => {
       void createNewDocumentTab();
@@ -586,6 +591,74 @@ async function updateLivePreview(source: string): Promise<void> {
     }
   } catch (err) {
     showToast(`Preview render failed: ${String(err)}`, true);
+  }
+}
+
+let isPrinting = false;
+
+async function printCurrentDocument(): Promise<void> {
+  if (isPrinting) return;
+
+  const active = tabBar.activeTab;
+  if (!active) {
+    showToast("Open a document to print.");
+    return;
+  }
+
+  isPrinting = true;
+  let rerenderedMermaidForPrint = false;
+  const previousTitle = document.title;
+  const restoreTheme = themeController.effectiveTheme;
+  let restored = false;
+
+  const restoreAfterPrint = (): void => {
+    if (restored) return;
+    restored = true;
+    window.removeEventListener("afterprint", restoreAfterPrint);
+    document.title = previousTitle;
+    if (rerenderedMermaidForPrint) {
+      void renderMermaidDiagrams(markdownBodyEl, restoreTheme);
+    }
+    isPrinting = false;
+  };
+
+  try {
+    closeSaveSplitMenu();
+    closeRecentFilesMenu();
+    closeWindowSwitcherMenu();
+    closeTabContextMenu();
+    closeSplitWidthPopover();
+
+    if (
+      editorController.isOpen &&
+      (editorController.mode === "edit" || editorController.mode === "split")
+    ) {
+      const currentSource = editorController.content;
+      active.rawMarkdown = currentSource;
+      await updateLivePreview(currentSource);
+    }
+
+    if (
+      restoreTheme === "dark" &&
+      markdownBodyEl.querySelector(".mermaid-container[data-mermaid-source]")
+    ) {
+      rerenderedMermaidForPrint = true;
+      await renderMermaidDiagrams(markdownBodyEl, "light");
+    }
+
+    const cleanPrintTitle =
+      active.fileName.replace(/\.(md|markdown|mdown|mkd)$/i, "").trim() ||
+      active.title ||
+      "Untitled";
+    document.title = cleanPrintTitle;
+
+    window.addEventListener("afterprint", restoreAfterPrint, { once: true });
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    window.print();
+  } catch (err) {
+    showToast(`Print failed: ${String(err)}`, true);
+  } finally {
+    restoreAfterPrint();
   }
 }
 
@@ -1218,6 +1291,21 @@ function openReaderContextMenu(event: MouseEvent): void {
     })
   );
 
+  const printSep = document.createElement("div");
+  printSep.className = "tab-context-separator";
+  printSep.setAttribute("role", "separator");
+  tabContextMenuEl.appendChild(printSep);
+
+  tabContextMenuEl.appendChild(
+    createContextMenuItem({
+      label: "Print",
+      meta: "Ctrl+P",
+      onClick: () => {
+        void printCurrentDocument();
+      },
+    })
+  );
+
   positionContextMenu(event.clientX, event.clientY);
 }
 
@@ -1270,6 +1358,21 @@ async function openTabContextMenu(
       meta: "Ctrl+Shift+S",
       onClick: () => {
         void saveTab(tab, true);
+      },
+    })
+  );
+
+  tabContextMenuEl.appendChild(
+    createContextMenuItem({
+      label: "Print",
+      meta: "Ctrl+P",
+      onClick: () => {
+        void (async () => {
+          if (tabBar.activeTab?.id !== tab.id) {
+            await switchToTab(tab);
+          }
+          await printCurrentDocument();
+        })();
       },
     })
   );
@@ -2502,9 +2605,15 @@ async function bootstrap(): Promise<void> {
     } else if (key === "w" && tabBar.activeTab) {
       event.preventDefault();
       void closeTab(tabBar.activeTab);
+    } else if (key === "w" && tabBar.isWelcomeTabVisible) {
+      event.preventDefault();
+      void createNewDocumentTab();
     } else if (key === "s") {
       event.preventDefault();
       void saveCurrentDocument(event.shiftKey);
+    } else if (key === "p" && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      void printCurrentDocument();
     } else if (key === "e" && editorController.isOpen) {
       event.preventDefault();
       editorController.toggleReadEdit();
@@ -2631,6 +2740,7 @@ async function bootstrap(): Promise<void> {
   });
 
   const platform = await getPlatformInfo();
+  settingsController.setAppVersion(platform.appVersion);
   document.documentElement.classList.toggle("window-inactive", !platform.isFocused);
   await onWindowFocusChanged((focused) => {
     document.documentElement.classList.toggle("window-inactive", !focused);

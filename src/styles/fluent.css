@@ -1665,8 +1665,9 @@ html[data-theme="dark"].oled-dark .drop-overlay {
 .tab-welcome-btn {
   display: inline-flex;
   align-items: center;
+  flex: 1;
   height: 100%;
-  padding: 0 12px;
+  padding: 0 4px 0 10px;
   font-size: 12.5px;
   font-weight: 600;
   color: inherit;
@@ -2535,4 +2536,176 @@ html[data-theme="dark"] .confirm-backdrop {
   margin: 0;
   font-size: 12px;
   color: var(--text-tertiary);
+}
+
+/* Settings About Section */
+.settings-about-group {
+  margin-bottom: 4px;
+}
+
+.settings-about-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card-secondary);
+}
+
+.settings-about-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.settings-about-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.settings-version-badge {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.settings-github-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-control);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-decoration: none;
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.settings-github-link:hover {
+  background: var(--bg-subtle-hover);
+  border-color: var(--border-strong);
+  color: var(--accent);
+}
+
+.settings-github-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.settings-github-link-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.settings-github-link-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.settings-github-link:hover .settings-github-link-meta {
+  color: var(--accent);
+}
+
+/* Print Layout & Light Paper Theme */
+@page {
+  margin: 16mm 14mm;
+}
+
+@media print {
+  :root,
+  html[data-theme="dark"],
+  html[data-theme="dark"].oled-dark,
+  html.mica-active,
+  html.mica-active.window-inactive {
+    --bg-window: #ffffff !important;
+    --bg-surface: #ffffff !important;
+    --bg-surface-mica: #ffffff !important;
+    --bg-subtle: #f6f8fa !important;
+    --bg-subtle-hover: #f6f8fa !important;
+    --bg-subtle-active: #eef1f4 !important;
+    --bg-card-secondary: #f6f8fa !important;
+    --bg-elevated: #ffffff !important;
+    --bg-input: #ffffff !important;
+    --text-primary: #1a1a1a !important;
+    --text-secondary: #57606a !important;
+    --text-tertiary: #6e7781 !important;
+    --border-subtle: #d0d7de !important;
+    --border-control: #d0d7de !important;
+    --border-strong: #afb8c1 !important;
+    --accent: #005fb8 !important;
+    --accent-hover: #005fb8 !important;
+    --accent-active: #005fb8 !important;
+    --accent-soft: rgba(0, 95, 184, 0.1) !important;
+    --shadow-card: none !important;
+    --shadow-flyout: none !important;
+    color-scheme: light !important;
+  }
+
+  #titlebar,
+  #tabbar,
+  #doc-header-bar,
+  #welcome-screen,
+  #editor-pane,
+  #split-resizer,
+  #settings-backdrop,
+  #confirm-backdrop,
+  #drop-overlay,
+  #tab-drop-overlay,
+  #split-width-popover,
+  #recent-files-menu,
+  #save-split-menu,
+  #tab-context-menu,
+  #window-switcher-menu,
+  #toast,
+  .code-copy-btn {
+    display: none !important;
+  }
+
+  html,
+  body,
+  .app-shell,
+  .viewport,
+  #document-shell,
+  .document-card,
+  #workspace-grid,
+  #preview-pane {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #1a1a1a !important;
+  }
+
+  #document-shell.hidden {
+    display: none !important;
+  }
+
+  #document-shell:not(.hidden) #preview-pane.hidden {
+    display: block !important;
+  }
 }

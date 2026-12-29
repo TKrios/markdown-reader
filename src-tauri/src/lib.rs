@@ -77,6 +77,7 @@ pub struct PlatformInfo {
     pub effective_theme: String,
     pub system_accent: Option<String>,
     pub is_focused: bool,
+    pub app_version: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -235,6 +236,7 @@ fn get_platform_info(window: WebviewWindow, state: State<'_, AppState>) -> Platf
         effective_theme: resolve_effective_theme(&window, "system"),
         system_accent: windows_integration::get_system_accent_color(),
         is_focused: window.is_focused().unwrap_or(true),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
     }
 }
 
