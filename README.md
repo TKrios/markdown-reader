@@ -79,21 +79,23 @@ Download the latest Windows 11 installer from [**GitHub Releases**](https://gith
 **System Requirements:** Windows 11 (64-bit). Microsoft Edge WebView2 Runtime is pre-installed on Windows 11 (if missing on an older system, the installer downloads it automatically).
 
 > [!NOTE]
-> **Code Signing & Windows SmartScreen**
-> Official GitHub Releases are transitioning to CA-trusted Windows Authenticode signatures via [SignPath Foundation](https://signpath.org/) (see [CODE_SIGNING.md](CODE_SIGNING.md)). Until a release explicitly carries a valid signature — or when running unsigned CI test builds — Windows SmartScreen may display a *"Windows protected your PC"* warning on first launch. To proceed after verifying the download came from the official GitHub Releases page, click **More info** → **Run anyway**.
+> **Windows SmartScreen Notice**
+> Open-source builds distributed on GitHub Releases are currently **unsigned**, so Windows SmartScreen may show a *"Windows protected your PC"* warning on first launch. To proceed after verifying the download came from the official GitHub Releases page, click **More info** → **Run anyway**. You can also inspect the full source code or build the installers locally using the steps below.
 
 ### Verifying Downloads
 
-Every release workflow includes a `SHA256SUMS.txt` file alongside the installers. Verify signatures (for signed releases) and checksums in PowerShell:
+Every release includes a `SHA256SUMS.txt` file alongside the installers. Verify checksums in PowerShell:
 
 ```powershell
-# Verify Authenticode signature (signed releases should show Status: Valid)
-Get-AuthenticodeSignature ".\Markdown Reader_1.0.0_x64-setup.exe" |
-  Format-List Status, SignerCertificate, TimeStamperCertificate
-
 # Compare SHA-256 hash against SHA256SUMS.txt
 Get-FileHash ".\Markdown Reader_1.0.0_x64-setup.exe" -Algorithm SHA256
 Get-Content ".\SHA256SUMS.txt"
+```
+
+For public releases built with GitHub Artifact Attestations, you can also verify build provenance with the [GitHub CLI](https://cli.github.com/):
+
+```powershell
+gh attestation verify ".\Markdown Reader_1.0.0_x64-setup.exe" --repo TKrios/markdown-reader
 ```
 
 ### Uninstalling
@@ -156,16 +158,6 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
 Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
-
----
-
-## Code signing policy
-
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-- **Authors / Committers, Reviewers, and Approvers:** [@TKrios](https://github.com/TKrios) (MFA enforced on GitHub and SignPath; manual approval required for every release signing request).
-- **Privacy Policy:** This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
-- **Full policy & verification steps:** See [CODE_SIGNING.md](CODE_SIGNING.md).
 
 ---
 
