@@ -37,6 +37,9 @@ export interface TabBarCallbacks {
   onNewTab: () => void;
   onNewWindow?: () => void;
   onDetachTab?: (tab: DocumentTab, coords: TabDetachCoords) => void;
+  onDragHoverMove?: (tab: DocumentTab) => Promise<{ label: string; title: string } | null>;
+  onDragHoverEnd?: () => void;
+  onDropDetachedTab?: (tab: DocumentTab, coords: TabDetachCoords) => void;
   onTabContextMenu?: (tab: DocumentTab, coords: TabContextMenuCoords) => void;
   onTabBarVisibilityChange?: (visible: boolean) => void;
 }
@@ -48,11 +51,14 @@ export interface TabBarElements {
   newWindowBtn?: HTMLButtonElement;
   scrollLeftBtn?: HTMLButtonElement;
   scrollRightBtn?: HTMLButtonElement;
+  dropIndicator?: HTMLElement;
 }
 
 export interface TabBarOptions {
   canDetach?: boolean;
   alwaysShowBar?: boolean;
+  welcomeVisible?: boolean;
+  canTransferSingleTab?: boolean;
 }
 
 interface TabSlotMetric {
@@ -67,6 +73,7 @@ let nextTabId = 1;
 const DRAG_START_THRESHOLD_PX = 5;
 const DETACH_DOWN_THRESHOLD_PX = 52;
 const DETACH_UP_THRESHOLD_PX = 50;
+const DETACH_EDGE_THRESHOLD_PX = 24;
 const REATTACH_DOWN_HYSTERESIS_PX = 28;
 const REATTACH_UP_HYSTERESIS_PX = 24;
 const AUTO_SCROLL_EDGE_PX = 36;
@@ -82,6 +89,8 @@ export class TabBarController {
   private callbacks: TabBarCallbacks;
   private canDetach: boolean;
   private alwaysShowBar: boolean;
+  private welcomeVisible: boolean;
+  private canTransferSingleTab: boolean;
   private tabs: DocumentTab[] = [];
   private activeId: string | null = null;
   private suppressNextClick = false;
@@ -103,6 +112,8 @@ export class TabBarController {
     this.callbacks = callbacks;
     this.canDetach = Boolean(options.canDetach);
     this.alwaysShowBar = Boolean(options.alwaysShowBar);
+    this.welcomeVisible = Boolean(options.welcomeVisible);
+    this.canTransferSingleTab = Boolean(options.canTransferSingleTab);
 
     // Suppress the native WebView browser context menu anywhere on the tab bar
     this.els.bar.addEventListener("contextmenu", (event) => {
@@ -144,6 +155,74 @@ export class TabBarController {
     this.render();
   }
 
+  setWelcomeVisible(visible: boolean): void {
+    if (this.welcomeVisible === visible) return;
+    this.welcomeVisible = visible;
+    this.render();
+  }
+
+  setCanTransferSingleTab(enabled: boolean): void {
+    this.canTransferSingleTab = enabled;
+  }
+
+  getDropInsertIndex(clientX: number, clientY: number): number | null {
+    if (!this.isBarVisible || this.tabs.length === 0) {
+      return null;
+    }
+    const barRect = this.els.bar.getBoundingClientRect();
+    if (clientY < barRect.top - 40 || clientY > barRect.bottom + 28) {
+      return null;
+    }
+    const items = Array.from(
+      this.els.list.querySelectorAll<HTMLElement>(".tab-item:not(.tab-item-welcome)")
+    );
+    for (let i = 0; i < items.length; i += 1) {
+      const rect = items[i].getBoundingClientRect();
+      if (clientX < rect.left + rect.width / 2) {
+        return i;
+      }
+    }
+    return items.length;
+  }
+
+  showExternalDropPreview(clientX: number, clientY: number): boolean {
+    const insertIndex = this.getDropInsertIndex(clientX, clientY);
+    if (insertIndex === null) {
+      this.clearExternalDropPreview();
+      return false;
+    }
+
+    this.els.bar.classList.add("is-external-drop-target");
+    const indicator = this.els.dropIndicator;
+    const strip = indicator?.parentElement;
+    if (indicator && strip) {
+      const stripRect = strip.getBoundingClientRect();
+      const items = Array.from(
+        this.els.list.querySelectorAll<HTMLElement>(".tab-item:not(.tab-item-welcome)")
+      );
+      let x = 0;
+      if (items.length === 0) {
+        x = 4;
+      } else if (insertIndex < items.length) {
+        x = items[insertIndex].getBoundingClientRect().left - stripRect.left - 2;
+      } else {
+        x =
+          items[items.length - 1].getBoundingClientRect().right -
+          stripRect.left +
+          2;
+      }
+      const clampedX = Math.max(2, Math.min(stripRect.width - 2, x));
+      indicator.style.left = `${clampedX}px`;
+      indicator.classList.remove("hidden");
+    }
+    return true;
+  }
+
+  clearExternalDropPreview(): void {
+    this.els.bar.classList.remove("is-external-drop-target");
+    this.els.dropIndicator?.classList.add("hidden");
+  }
+
   isTabDirty(tab: DocumentTab): boolean {
     return tab.rawMarkdown !== tab.savedMarkdown;
   }
@@ -166,12 +245,21 @@ export class TabBarController {
     return this.tabs.find((t) => t.isSample) ?? null;
   }
 
-  createTab(input: Omit<DocumentTab, "id">): DocumentTab {
+  createTab(input: Omit<DocumentTab, "id">, insertIndex?: number): DocumentTab {
     const tab: DocumentTab = {
       ...input,
       id: `tab-${nextTabId++}`,
     };
-    this.tabs.push(tab);
+    if (
+      typeof insertIndex === "number" &&
+      Number.isInteger(insertIndex) &&
+      insertIndex >= 0 &&
+      insertIndex <= this.tabs.length
+    ) {
+      this.tabs.splice(insertIndex, 0, tab);
+    } else {
+      this.tabs.push(tab);
+    }
     this.activeId = tab.id;
     this.render();
     return tab;
@@ -465,6 +553,16 @@ export class TabBarController {
       return true;
     }
 
+    if (this.tabs.length === 0) {
+      const shouldShowWelcome = this.isBarVisible && this.welcomeVisible;
+      const hasWelcomeItem =
+        this.els.list.childElementCount === 1 &&
+        Boolean(
+          this.els.list.firstElementChild?.classList.contains("tab-item-welcome")
+        );
+      return shouldShowWelcome === hasWelcomeItem;
+    }
+
     const items = Array.from(
       this.els.list.querySelectorAll<HTMLElement>(".tab-item")
     );
@@ -566,7 +664,7 @@ export class TabBarController {
         this.callbacks.onSelectTab(tab);
       }
 
-      if (this.tabs.length <= 1) {
+      if (this.tabs.length <= 1 && !(this.canDetach && this.canTransferSingleTab)) {
         this.pointerDownPending = false;
         return;
       }
@@ -584,6 +682,9 @@ export class TabBarController {
       let dragActive = false;
       let isDetaching = false;
       let detachGhost: HTMLElement | null = null;
+      let hoverTargetTitle: string | null = null;
+      let hoverPollInFlight = false;
+      let hoverPollQueued = false;
       let slots: TabSlotMetric[] = [];
       let originIndex = -1;
       let targetIndex = -1;
@@ -743,6 +844,54 @@ export class TabBarController {
         detachGhost.style.transform = `translate3d(${gx}px, ${gy}px, 0)`;
       };
 
+      const updateGhostHint = () => {
+        if (!detachGhost) return;
+        const hintEl = detachGhost.querySelector<HTMLElement>(".tab-detach-ghost-hint");
+        if (!hintEl) return;
+        if (hoverTargetTitle) {
+          hintEl.textContent = `Move to ${hoverTargetTitle}`;
+          detachGhost.classList.add("is-targeting-window");
+        } else if (this.tabs.length > 1) {
+          hintEl.textContent = "Release to open in new window";
+          detachGhost.classList.remove("is-targeting-window");
+        } else {
+          hintEl.textContent = "Drag onto another window to move";
+          detachGhost.classList.remove("is-targeting-window");
+        }
+      };
+
+      const pollCrossWindowHover = () => {
+        if (!dragActive || !isDetaching || !this.callbacks.onDragHoverMove) {
+          return;
+        }
+        if (hoverPollInFlight) {
+          hoverPollQueued = true;
+          return;
+        }
+        hoverPollInFlight = true;
+        hoverPollQueued = false;
+        void this.callbacks
+          .onDragHoverMove(tab)
+          .then((target) => {
+            hoverPollInFlight = false;
+            if (!dragActive || !isDetaching) {
+              this.callbacks.onDragHoverEnd?.();
+              return;
+            }
+            hoverTargetTitle = target ? target.title || "Markdown Reader" : null;
+            updateGhostHint();
+            if (hoverPollQueued) {
+              hoverPollQueued = false;
+              pollCrossWindowHover();
+            }
+          })
+          .catch(() => {
+            hoverPollInFlight = false;
+            hoverTargetTitle = null;
+            updateGhostHint();
+          });
+      };
+
       const setDetachingState = (nextDetaching: boolean) => {
         if (isDetaching === nextDetaching) return;
         isDetaching = nextDetaching;
@@ -751,9 +900,14 @@ export class TabBarController {
           stopAutoScroll();
           item.classList.add("is-detached-placeholder");
           detachGhost = this.createDetachGhost(tab, draggedWidth);
+          updateGhostHint();
           updateDetachGhostPosition();
           applySiblingTransforms();
+          pollCrossWindowHover();
         } else {
+          hoverTargetTitle = null;
+          hoverPollQueued = false;
+          this.callbacks.onDragHoverEnd?.();
           removeDetachGhost();
           item.classList.remove("is-detached-placeholder");
           updateHorizontalPosition();
@@ -837,6 +991,7 @@ export class TabBarController {
         window.removeEventListener("pointerup", onPointerUp);
         window.removeEventListener("pointercancel", onPointerCancel);
         window.removeEventListener("keydown", onKeyDown, true);
+        window.removeEventListener("blur", onWindowBlur);
         try {
           if (item.hasPointerCapture(pointerId)) {
             item.releasePointerCapture(pointerId);
@@ -897,22 +1052,34 @@ export class TabBarController {
           return;
         }
 
-        // If released in detach state (and not cancelled), detach into a new window
-        if (!cancelled && isDetaching && this.callbacks.onDetachTab) {
+        const wasDetaching = isDetaching;
+        hoverTargetTitle = null;
+        hoverPollQueued = false;
+
+        // If released in detach state (and not cancelled), move to hovered window or detach
+        if (!cancelled && wasDetaching && (this.callbacks.onDropDetachedTab || this.callbacks.onDetachTab)) {
           const coords: TabDetachCoords = {
             clientX: lastClientX,
             clientY: lastClientY,
             offsetX: tabOffsetX,
           };
+          isDetaching = false;
+          dragActive = false;
           finalizeDomAfterDrag(false);
-          this.callbacks.onDetachTab(tab, coords);
+          if (this.callbacks.onDropDetachedTab) {
+            this.callbacks.onDropDetachedTab(tab, coords);
+          } else {
+            this.callbacks.onDetachTab?.(tab, coords);
+          }
           return;
         }
 
-        if (cancelled && isDetaching) {
+        if (cancelled && wasDetaching) {
+          this.callbacks.onDragHoverEnd?.();
           setDetachingState(false);
         }
 
+        dragActive = false;
         const destIndex = cancelled ? originIndex : targetIndex;
         if (cancelled) {
           targetIndex = originIndex;
@@ -951,19 +1118,48 @@ export class TabBarController {
           if (!dragActive) return;
         }
 
-        if (this.canDetach && this.callbacks.onDetachTab && this.tabs.length > 1) {
+        const canLeaveBar =
+          this.canDetach &&
+          Boolean(this.callbacks.onDropDetachedTab || this.callbacks.onDetachTab) &&
+          (this.tabs.length > 1 || this.canTransferSingleTab);
+
+        if (canLeaveBar) {
           const barRect = this.els.bar.getBoundingClientRect();
-          if (!isDetaching) {
-            if (
-              lastClientY > barRect.bottom + DETACH_DOWN_THRESHOLD_PX ||
-              lastClientY < barRect.top - DETACH_UP_THRESHOLD_PX
+          if (this.tabs.length > 1) {
+            if (!isDetaching) {
+              if (
+                lastClientY > barRect.bottom + DETACH_DOWN_THRESHOLD_PX ||
+                lastClientY < barRect.top - DETACH_UP_THRESHOLD_PX ||
+                lastClientX < -DETACH_EDGE_THRESHOLD_PX ||
+                lastClientX > window.innerWidth + DETACH_EDGE_THRESHOLD_PX
+              ) {
+                setDetachingState(true);
+              }
+            } else if (
+              lastClientY <= barRect.bottom + REATTACH_DOWN_HYSTERESIS_PX &&
+              lastClientY >= barRect.top - REATTACH_UP_HYSTERESIS_PX &&
+              lastClientX >= 0 &&
+              lastClientX <= window.innerWidth
             ) {
-              setDetachingState(true);
+              setDetachingState(false);
             }
           } else {
-            if (
-              lastClientY <= barRect.bottom + REATTACH_DOWN_HYSTERESIS_PX &&
-              lastClientY >= barRect.top - REATTACH_UP_HYSTERESIS_PX
+            if (!isDetaching) {
+              if (
+                lastClientY > barRect.bottom + 28 ||
+                lastClientY < barRect.top - 28 ||
+                Math.abs(lastClientX - startX) > 48 ||
+                lastClientX < -DETACH_EDGE_THRESHOLD_PX ||
+                lastClientX > window.innerWidth + DETACH_EDGE_THRESHOLD_PX
+              ) {
+                setDetachingState(true);
+              }
+            } else if (
+              lastClientY <= barRect.bottom + 16 &&
+              lastClientY >= barRect.top - 16 &&
+              Math.abs(lastClientX - startX) <= 32 &&
+              lastClientX >= 0 &&
+              lastClientX <= window.innerWidth
             ) {
               setDetachingState(false);
             }
@@ -972,6 +1168,7 @@ export class TabBarController {
 
         if (isDetaching) {
           updateDetachGhostPosition();
+          pollCrossWindowHover();
         } else {
           updateHorizontalPosition();
           updateAutoScroll();
@@ -998,10 +1195,17 @@ export class TabBarController {
         }
       };
 
+      const onWindowBlur = () => {
+        if (dragActive) {
+          settleAndFinish(true);
+        }
+      };
+
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerUp);
       window.addEventListener("pointercancel", onPointerCancel);
       window.addEventListener("keydown", onKeyDown, true);
+      window.addEventListener("blur", onWindowBlur);
     });
   }
 
@@ -1019,6 +1223,29 @@ export class TabBarController {
     this.els.list.innerHTML = "";
 
     if (!this.isBarVisible) {
+      return;
+    }
+
+    if (this.tabs.length === 0) {
+      if (this.welcomeVisible) {
+        const welcomeItem = document.createElement("div");
+        welcomeItem.className = "tab-item is-active tab-item-welcome";
+        welcomeItem.setAttribute("role", "tab");
+        welcomeItem.setAttribute("aria-selected", "true");
+        welcomeItem.title = "Welcome";
+
+        const labelWrap = document.createElement("span");
+        labelWrap.className = "tab-welcome-btn";
+
+        const titleSpan = document.createElement("span");
+        titleSpan.className = "tab-label";
+        titleSpan.textContent = "Welcome";
+        labelWrap.appendChild(titleSpan);
+
+        welcomeItem.appendChild(labelWrap);
+        this.els.list.appendChild(welcomeItem);
+      }
+      this.scheduleOverflowUpdate();
       return;
     }
 

@@ -210,3 +210,45 @@ where
 pub fn refresh_window_mica(window: &WebviewWindow, mode: &str) -> ThemeApplyResult {
     apply_window_theme_and_mica(window, mode)
 }
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct WinPoint {
+    x: i32,
+    y: i32,
+}
+
+#[cfg(target_os = "windows")]
+const GA_ROOT: u32 = 2;
+
+#[cfg(target_os = "windows")]
+#[link(name = "user32")]
+extern "system" {
+    fn GetCursorPos(lp_point: *mut WinPoint) -> i32;
+    fn WindowFromPoint(point: WinPoint) -> *mut c_void;
+    fn GetAncestor(hwnd: *mut c_void, ga_flags: u32) -> *mut c_void;
+}
+
+/// Returns physical screen cursor `(x, y)` and the top-level HWND directly visible under the cursor.
+#[cfg(target_os = "windows")]
+pub fn get_cursor_pos_and_topmost_hwnd() -> Option<(i32, i32, usize)> {
+    unsafe {
+        let mut pt = WinPoint { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) == 0 {
+            return None;
+        }
+        let hit = WindowFromPoint(pt);
+        let root = if !hit.is_null() {
+            let ancestor = GetAncestor(hit, GA_ROOT);
+            if !ancestor.is_null() {
+                ancestor
+            } else {
+                hit
+            }
+        } else {
+            std::ptr::null_mut()
+        };
+        Some((pt.x, pt.y, root as usize))
+    }
+}

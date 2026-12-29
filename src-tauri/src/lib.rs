@@ -20,15 +20,51 @@ use crate::markdown::{
     write_markdown_file, RenderOutput, RenderedDocument, MAX_LOCAL_IMAGE_BYTES,
 };
 use crate::state::{
-    compute_cascade_position, compute_detach_window_position, save_window_size_to_path, AppState,
-    DelayedTaskScheduler, DetachedTabPayload, MonitorKey, SavedWindowSize, DEFAULT_WIN_HEIGHT,
-    DEFAULT_WIN_WIDTH, MIN_WIN_HEIGHT, MIN_WIN_WIDTH,
+    compute_cascade_position, compute_client_coords, compute_detach_window_position,
+    save_window_size_to_path, AppState, DelayedTaskScheduler, DetachedTabPayload, MonitorKey,
+    SavedWindowSize, WindowHit, DEFAULT_WIN_HEIGHT, DEFAULT_WIN_WIDTH, MIN_WIN_HEIGHT,
+    MIN_WIN_WIDTH,
 };
+#[cfg(not(target_os = "windows"))]
+use crate::state::{find_drop_target_window, WindowBounds};
 use crate::window_effects::{
     apply_window_theme_and_mica, rebind_window_mica_on_focus, refresh_window_mica,
     resolve_effective_theme, ThemeApplyResult,
 };
 use crate::windows_integration::FileAssociationStatus;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceiveMovedTabPayload {
+    #[serde(flatten)]
+    pub tab: DetachedTabPayload,
+    pub drop_client_x: Option<f64>,
+    pub drop_client_y: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabDragTargetInfo {
+    pub label: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabDragHoverPayload {
+    pub source_label: String,
+    pub file_name: String,
+    pub is_dirty: bool,
+    pub client_x: f64,
+    pub client_y: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabDropOutcome {
+    pub action: String,
+    pub target_label: Option<String>,
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -605,6 +641,174 @@ fn spawn_new_window(
     };
 
     state.set_window_summary(&label, initial_title, initial_tab_count);
+    state.record_window_focus(&label);
+    if let Some(mon_key) = monitor_key_for_window(&window) {
+        state.update_window_monitor(&label, mon_key);
+    }
+    let theme_mode = state.theme_mode();
+    let result = apply_window_theme_and_mica(&window, &theme_mode);
+    state.set_mica_active(result.mica_active);
+    let ui_scale = state.ui_scale();
+    if (ui_scale - 1.0).abs() > f64::EPSILON {
+        let _ = window.set_zoom(ui_scale);
+    }
+    let _ = window.set_focus();
+    broadcast_windows_changed(app, None);
+
+    Ok(label)
+}
+
+fn resolve_cursor_and_drop_target(
+    app: &AppHandle,
+    state: &AppState,
+    source_label: &str,
+) -> (Option<(f64, f64)>, Option<WindowHit>) {
+    #[cfg(target_os = "windows")]
+    {
+        let Some((px, py, root_hwnd)) = window_effects::get_cursor_pos_and_topmost_hwnd() else {
+            return (None, None);
+        };
+        let cursor = Some((f64::from(px), f64::from(py)));
+        if root_hwnd == 0 {
+            return (cursor, None);
+        }
+
+        for (label, win) in app.webview_windows() {
+            if win.hwnd().ok().map(|h| h.0 as usize) == Some(root_hwnd) {
+                if label == source_label {
+                    return (cursor, None);
+                }
+                if win.is_minimized().unwrap_or(false) || !win.is_visible().unwrap_or(true) {
+                    return (cursor, None);
+                }
+                let origin = match win.inner_position().or_else(|_| win.outer_position()) {
+                    Ok(pos) => pos,
+                    Err(_) => return (cursor, None),
+                };
+                let scale = win.scale_factor().unwrap_or(1.0);
+                let (client_x, client_y) = compute_client_coords(
+                    f64::from(px),
+                    f64::from(py),
+                    f64::from(origin.x),
+                    f64::from(origin.y),
+                    scale,
+                    state.ui_scale(),
+                );
+                return (
+                    cursor,
+                    Some(WindowHit {
+                        label,
+                        client_x,
+                        client_y,
+                    }),
+                );
+            }
+        }
+
+        return (cursor, None);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let Ok(pos) = app.cursor_position() else {
+            return (None, None);
+        };
+        let mut bounds = Vec::new();
+        for (label, win) in app.webview_windows() {
+            if win.is_minimized().unwrap_or(false) || !win.is_visible().unwrap_or(true) {
+                continue;
+            }
+            let Ok(origin) = win.inner_position().or_else(|_| win.outer_position()) else {
+                continue;
+            };
+            let Ok(size) = win.inner_size().or_else(|_| win.outer_size()) else {
+                continue;
+            };
+            let scale = win.scale_factor().unwrap_or(1.0);
+            bounds.push(WindowBounds {
+                label,
+                x: f64::from(origin.x),
+                y: f64::from(origin.y),
+                width: f64::from(size.width),
+                height: f64::from(size.height),
+                scale_factor: scale,
+            });
+        }
+
+        let focus_order = state.window_focus_order();
+        let hit = find_drop_target_window(
+            pos.x,
+            pos.y,
+            source_label,
+            &bounds,
+            &focus_order,
+            state.ui_scale(),
+        );
+        (Some((pos.x, pos.y)), hit)
+    }
+}
+
+fn spawn_detached_tab_window(
+    app: &AppHandle,
+    caller: &WebviewWindow,
+    state: &AppState,
+    mut tab: DetachedTabPayload,
+    target_pos: Option<(f64, f64)>,
+    monitor_bounds: Option<(f64, f64, f64, f64)>,
+) -> Result<String, String> {
+    let saved_size = state
+        .saved_window_size()
+        .clamped_to_monitor(monitor_logical_work_area_size(caller));
+    let win_width = saved_size.width;
+    let win_height = saved_size.height;
+
+    let label = state.next_window_label();
+
+    // Only preserve base_ids already registered by the backend when opening/saving files;
+    // never register arbitrary frontend-supplied directories.
+    if let Some(ref id) = tab.base_id {
+        if !state.has_base_id(id) {
+            tab.base_id = None;
+        }
+    }
+
+    let summary_title = if tab.file_name.trim().is_empty() {
+        "Markdown Reader".to_string()
+    } else {
+        tab.file_name.clone()
+    };
+
+    state.set_detached_tab_for(&label, tab);
+
+    let detach_pos = target_pos.map(|(target_x, target_y)| {
+        compute_detach_window_position(target_x, target_y, win_width, win_height, monitor_bounds)
+    });
+
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
+        .title(&summary_title)
+        .inner_size(win_width, win_height)
+        .min_inner_size(MIN_WIN_WIDTH, MIN_WIN_HEIGHT)
+        .decorations(false)
+        .transparent(true)
+        .shadow(true)
+        .focused(true);
+
+    builder = if let Some((x, y)) = detach_pos {
+        builder.position(x, y)
+    } else {
+        builder.center()
+    };
+
+    let window = match builder.build() {
+        Ok(win) => win,
+        Err(e) => {
+            state.take_detached_tab_for(&label);
+            return Err(format!("Failed to detach tab to new window: {e}"));
+        }
+    };
+
+    state.set_window_summary(&label, summary_title, 1);
+    state.record_window_focus(&label);
     if let Some(mon_key) = monitor_key_for_window(&window) {
         state.update_window_monitor(&label, mon_key);
     }
@@ -635,97 +839,201 @@ async fn detach_tab_to_window(
     app: AppHandle,
     caller: WebviewWindow,
     state: State<'_, AppState>,
-    mut tab: DetachedTabPayload,
+    tab: DetachedTabPayload,
     client_x: f64,
     client_y: f64,
     tab_offset_x: f64,
 ) -> Result<String, String> {
-    let saved_size = state
-        .saved_window_size()
-        .clamped_to_monitor(monitor_logical_work_area_size(&caller));
-    let win_width = saved_size.width;
-    let win_height = saved_size.height;
+    let monitor_bounds = caller.current_monitor().ok().flatten().map(|mon| {
+        let mon_pos = mon.position();
+        let mon_size = mon.size();
+        let mon_scale = mon.scale_factor().max(0.5);
+        (
+            f64::from(mon_pos.x) / mon_scale,
+            f64::from(mon_pos.y) / mon_scale,
+            f64::from(mon_size.width) / mon_scale,
+            f64::from(mon_size.height) / mon_scale,
+        )
+    });
 
-    let label = state.next_window_label();
-
-    // Only preserve base_ids already registered by the backend when opening/saving files;
-    // never register arbitrary frontend-supplied directories.
-    if let Some(ref id) = tab.base_id {
-        if !state.has_base_id(id) {
-            tab.base_id = None;
-        }
-    }
-
-    let summary_title = if tab.file_name.trim().is_empty() {
-        "Markdown Reader".to_string()
-    } else {
-        tab.file_name.clone()
-    };
-
-    state.set_detached_tab_for(&label, tab);
-
-    let detach_pos = caller.outer_position().ok().map(|pos| {
+    let target_pos = caller.outer_position().ok().map(|pos| {
         let scale = caller.scale_factor().unwrap_or(1.0).max(0.5);
         let origin_x = f64::from(pos.x) / scale;
         let origin_y = f64::from(pos.y) / scale;
-
-        let monitor_bounds = caller.current_monitor().ok().flatten().map(|mon| {
-            let mon_pos = mon.position();
-            let mon_size = mon.size();
-            let mon_scale = mon.scale_factor().max(0.5);
-            (
-                f64::from(mon_pos.x) / mon_scale,
-                f64::from(mon_pos.y) / mon_scale,
-                f64::from(mon_size.width) / mon_scale,
-                f64::from(mon_size.height) / mon_scale,
-            )
-        });
-
         let anchor_offset_x = tab_offset_x.clamp(24.0, 260.0);
-        let target_x = origin_x + client_x - anchor_offset_x;
-        let target_y = origin_y + client_y - 20.0;
-
-        compute_detach_window_position(target_x, target_y, win_width, win_height, monitor_bounds)
+        (
+            origin_x + client_x - anchor_offset_x,
+            origin_y + client_y - 20.0,
+        )
     });
 
-    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
-        .title(&summary_title)
-        .inner_size(win_width, win_height)
-        .min_inner_size(MIN_WIN_WIDTH, MIN_WIN_HEIGHT)
-        .decorations(false)
-        .transparent(true)
-        .shadow(true)
-        .focused(true);
+    spawn_detached_tab_window(&app, &caller, &state, tab, target_pos, monitor_bounds)
+}
 
-    builder = if let Some((x, y)) = detach_pos {
-        builder.position(x, y)
-    } else {
-        builder.center()
-    };
+#[tauri::command]
+fn update_tab_drag_hover(
+    app: AppHandle,
+    caller: WebviewWindow,
+    state: State<'_, AppState>,
+    file_name: String,
+    is_dirty: bool,
+) -> Option<TabDragTargetInfo> {
+    let source_label = caller.label();
+    let (_, hit) = resolve_cursor_and_drop_target(&app, &state, source_label);
 
-    let window = match builder.build() {
-        Ok(win) => win,
-        Err(e) => {
-            state.take_detached_tab_for(&label);
-            return Err(format!("Failed to detach tab to new window: {e}"));
+    if let Some(prev_target) =
+        state.set_drag_hover_target(source_label, hit.as_ref().map(|h| h.label.as_str()))
+    {
+        let _ = app.emit_to(&prev_target, "tab-drag-leave", source_label.to_string());
+    }
+
+    let hit = hit?;
+    let title = state
+        .window_summary(&hit.label)
+        .map(|s| s.title)
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| "Markdown Reader".to_string());
+
+    let _ = app.emit_to(
+        &hit.label,
+        "tab-drag-hover",
+        TabDragHoverPayload {
+            source_label: source_label.to_string(),
+            file_name,
+            is_dirty,
+            client_x: hit.client_x,
+            client_y: hit.client_y,
+        },
+    );
+
+    Some(TabDragTargetInfo {
+        label: hit.label,
+        title,
+    })
+}
+
+#[tauri::command]
+fn cancel_tab_drag(app: AppHandle, caller: WebviewWindow, state: State<'_, AppState>) {
+    let source_label = caller.label();
+    if let Some(prev_target) = state.clear_drag_hover_for_source(source_label) {
+        let _ = app.emit_to(&prev_target, "tab-drag-leave", source_label.to_string());
+    }
+}
+
+#[tauri::command]
+async fn drop_tab_at_cursor(
+    app: AppHandle,
+    caller: WebviewWindow,
+    state: State<'_, AppState>,
+    mut tab: DetachedTabPayload,
+    can_detach_to_new_window: bool,
+    tab_offset_x: f64,
+) -> Result<TabDropOutcome, String> {
+    let source_label = caller.label();
+    if let Some(prev_target) = state.clear_drag_hover_for_source(source_label) {
+        let _ = app.emit_to(&prev_target, "tab-drag-leave", source_label.to_string());
+    }
+
+    let (cursor, hit) = resolve_cursor_and_drop_target(&app, &state, source_label);
+
+    if let Some(hit) = hit {
+        let target = app
+            .get_webview_window(&hit.label)
+            .ok_or_else(|| format!("Target window \"{}\" is no longer open", hit.label))?;
+
+        // Only preserve base_ids already registered by the backend when opening/saving files;
+        // never register arbitrary frontend-supplied directories.
+        if let Some(ref id) = tab.base_id {
+            if !state.has_base_id(id) {
+                tab.base_id = None;
+            }
         }
-    };
 
-    state.set_window_summary(&label, summary_title, 1);
-    if let Some(mon_key) = monitor_key_for_window(&window) {
-        state.update_window_monitor(&label, mon_key);
-    }
-    let theme_mode = state.theme_mode();
-    let result = apply_window_theme_and_mica(&window, &theme_mode);
-    state.set_mica_active(result.mica_active);
-    let ui_scale = state.ui_scale();
-    if (ui_scale - 1.0).abs() > f64::EPSILON {
-        let _ = window.set_zoom(ui_scale);
-    }
-    let _ = window.set_focus();
-    broadcast_windows_changed(&app, None);
+        app.emit_to(
+            &hit.label,
+            "receive-moved-tab",
+            ReceiveMovedTabPayload {
+                tab,
+                drop_client_x: Some(hit.client_x),
+                drop_client_y: Some(hit.client_y),
+            },
+        )
+        .map_err(|e| format!("Could not move tab to window \"{}\": {e}", hit.label))?;
 
-    Ok(label)
+        let _ = target.unminimize();
+        let _ = target.set_focus();
+
+        return Ok(TabDropOutcome {
+            action: "moved".to_string(),
+            target_label: Some(hit.label),
+        });
+    }
+
+    if can_detach_to_new_window {
+        let anchor_offset_x = tab_offset_x.clamp(24.0, 260.0);
+        let (target_pos, monitor_bounds) = if let Some((phys_x, phys_y)) = cursor {
+            let matched_mon = caller
+                .available_monitors()
+                .ok()
+                .and_then(|monitors| {
+                    monitors.into_iter().find(|mon| {
+                        let p = mon.position();
+                        let s = mon.size();
+                        let mx = f64::from(p.x);
+                        let my = f64::from(p.y);
+                        phys_x >= mx
+                            && phys_x < mx + f64::from(s.width)
+                            && phys_y >= my
+                            && phys_y < my + f64::from(s.height)
+                    })
+                })
+                .or_else(|| caller.current_monitor().ok().flatten());
+
+            if let Some(mon) = matched_mon {
+                let mon_pos = mon.position();
+                let mon_size = mon.size();
+                let mon_scale = mon.scale_factor().max(0.5);
+                let bounds = (
+                    f64::from(mon_pos.x) / mon_scale,
+                    f64::from(mon_pos.y) / mon_scale,
+                    f64::from(mon_size.width) / mon_scale,
+                    f64::from(mon_size.height) / mon_scale,
+                );
+                let cursor_logical_x = phys_x / mon_scale;
+                let cursor_logical_y = phys_y / mon_scale;
+                (
+                    Some((cursor_logical_x - anchor_offset_x, cursor_logical_y - 20.0)),
+                    Some(bounds),
+                )
+            } else {
+                let scale = caller.scale_factor().unwrap_or(1.0).max(0.5);
+                (
+                    Some((phys_x / scale - anchor_offset_x, phys_y / scale - 20.0)),
+                    None,
+                )
+            }
+        } else {
+            (None, None)
+        };
+
+        let label = spawn_detached_tab_window(
+            &app,
+            &caller,
+            &state,
+            tab,
+            target_pos,
+            monitor_bounds,
+        )?;
+        return Ok(TabDropOutcome {
+            action: "detached".to_string(),
+            target_label: Some(label),
+        });
+    }
+
+    Ok(TabDropOutcome {
+        action: "none".to_string(),
+        target_label: None,
+    })
 }
 
 #[tauri::command]
@@ -747,8 +1055,16 @@ fn move_tab_to_window(
         }
     }
 
-    app.emit_to(&target_label, "receive-moved-tab", tab)
-        .map_err(|e| format!("Could not move tab to window \"{target_label}\": {e}"))?;
+    app.emit_to(
+        &target_label,
+        "receive-moved-tab",
+        ReceiveMovedTabPayload {
+            tab,
+            drop_client_x: None,
+            drop_client_y: None,
+        },
+    )
+    .map_err(|e| format!("Could not move tab to window \"{target_label}\": {e}"))?;
 
     let _ = target.unminimize();
     let _ = target.set_focus();
@@ -815,7 +1131,10 @@ pub fn run() {
                 }
                 tauri::WindowEvent::Destroyed => {
                     flush_window_size_on_close(app, None);
-                    app.state::<AppState>().remove_window_summary(&label);
+                    if let Some(prev_target) = app.state::<AppState>().remove_window_summary(&label)
+                    {
+                        let _ = app.emit_to(&prev_target, "tab-drag-leave", label.clone());
+                    }
                     broadcast_windows_changed(app, Some(&label));
                 }
                 tauri::WindowEvent::ScaleFactorChanged { .. } => {
@@ -837,6 +1156,7 @@ pub fn run() {
                 }
                 tauri::WindowEvent::Focused(focused) => {
                     if *focused {
+                        app.state::<AppState>().record_window_focus(&label);
                         schedule_focus_mica_rebind(app, &label);
                     } else {
                         let _ = app.emit_to(&label, "window-focus-changed", false);
@@ -941,6 +1261,7 @@ pub fn run() {
 
             state.set_initial_file_for("main", initial_file);
             state.set_window_summary("main", initial_title.clone(), initial_tab_count);
+            state.record_window_focus("main");
 
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_title(&initial_title);
@@ -994,6 +1315,9 @@ pub fn run() {
             resolve_relative_markdown,
             create_new_window,
             detach_tab_to_window,
+            update_tab_drag_hover,
+            cancel_tab_drag,
+            drop_tab_at_cursor,
             move_tab_to_window,
             list_open_windows,
             update_window_summary,

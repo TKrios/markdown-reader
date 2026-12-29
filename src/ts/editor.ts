@@ -162,7 +162,7 @@ export class EditorController {
   private syncDirtyUi(forceNotify = false): void {
     const dirty = this.isDirty;
     this.els.dirtyDot.classList.toggle("hidden", !dirty);
-    this.els.saveBtn.disabled = !dirty && this.filePath !== null;
+    this.els.saveBtn.disabled = !dirty;
 
     const docKey = `${this.hasDocument ? 1 : 0}|${this.filePath ?? ""}|${this.fileName}`;
     if (

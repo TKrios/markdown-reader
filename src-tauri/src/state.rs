@@ -213,6 +213,8 @@ pub struct ReaderState {
     detached_tabs: HashMap<String, DetachedTabPayload>,
     window_summaries: HashMap<String, WindowSummary>,
     window_monitors: HashMap<String, MonitorKey>,
+    window_focus_order: Vec<String>,
+    active_drag_hover: Option<(String, String)>,
     mica_refresh_seq: HashMap<String, u64>,
     saved_window_size: SavedWindowSize,
     window_state_path: Option<PathBuf>,
@@ -234,6 +236,8 @@ impl Default for ReaderState {
             detached_tabs: HashMap::new(),
             window_summaries: HashMap::new(),
             window_monitors: HashMap::new(),
+            window_focus_order: Vec::new(),
+            active_drag_hover: None,
             mica_refresh_seq: HashMap::new(),
             saved_window_size: SavedWindowSize::default(),
             window_state_path: None,
@@ -307,13 +311,75 @@ impl AppState {
             .insert(window_label.to_string(), WindowSummary { title, tab_count });
     }
 
-    pub fn remove_window_summary(&self, window_label: &str) {
+    pub fn remove_window_summary(&self, window_label: &str) -> Option<String> {
         let mut guard = self.lock_state();
         guard.window_summaries.remove(window_label);
         guard.initial_files.remove(window_label);
         guard.detached_tabs.remove(window_label);
         guard.window_monitors.remove(window_label);
         guard.mica_refresh_seq.remove(window_label);
+        guard.window_focus_order.retain(|l| l != window_label);
+        if let Some((ref source, ref target)) = guard.active_drag_hover {
+            if source == window_label {
+                let prev_target = target.clone();
+                guard.active_drag_hover = None;
+                return Some(prev_target);
+            }
+            if target == window_label {
+                guard.active_drag_hover = None;
+            }
+        }
+        None
+    }
+
+    pub fn record_window_focus(&self, window_label: &str) {
+        let mut guard = self.lock_state();
+        guard.window_focus_order.retain(|l| l != window_label);
+        guard.window_focus_order.insert(0, window_label.to_string());
+    }
+
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    pub fn window_focus_order(&self) -> Vec<String> {
+        self.lock_state().window_focus_order.clone()
+    }
+
+    /// Updates the hovered target window for an active drag from `source_label`.
+    /// Returns the previously hovered target label if it differs from the new target.
+    pub fn set_drag_hover_target(
+        &self,
+        source_label: &str,
+        target_label: Option<&str>,
+    ) -> Option<String> {
+        let mut guard = self.lock_state();
+        let prev_target = match guard.active_drag_hover {
+            Some((ref src, ref tgt)) if src == source_label => Some(tgt.clone()),
+            _ => None,
+        };
+
+        if prev_target.as_deref() == target_label {
+            return None;
+        }
+
+        match target_label {
+            Some(tgt) => {
+                guard.active_drag_hover = Some((source_label.to_string(), tgt.to_string()));
+            }
+            None => {
+                if matches!(guard.active_drag_hover, Some((ref src, _)) if src == source_label) {
+                    guard.active_drag_hover = None;
+                }
+            }
+        }
+
+        prev_target
+    }
+
+    pub fn clear_drag_hover_for_source(&self, source_label: &str) -> Option<String> {
+        let mut guard = self.lock_state();
+        if matches!(guard.active_drag_hover, Some((ref src, _)) if src == source_label) {
+            return guard.active_drag_hover.take().map(|(_, target)| target);
+        }
+        None
     }
 
     pub fn set_theme_mode(&self, mode: &str) {
@@ -522,6 +588,95 @@ pub fn compute_detach_window_position(
     (x, y)
 }
 
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+pub struct WindowBounds {
+    pub label: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub scale_factor: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowHit {
+    pub label: String,
+    pub client_x: f64,
+    pub client_y: f64,
+}
+
+pub fn compute_client_coords(
+    cursor_x: f64,
+    cursor_y: f64,
+    win_x: f64,
+    win_y: f64,
+    scale_factor: f64,
+    ui_scale: f64,
+) -> (f64, f64) {
+    let effective_scale = scale_factor.max(0.5) * ui_scale.clamp(0.5, 2.0);
+    (
+        (cursor_x - win_x) / effective_scale,
+        (cursor_y - win_y) / effective_scale,
+    )
+}
+
+/// Cross-platform fallback hit-testing using physical window bounds ordered by MRU focus.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+pub fn find_drop_target_window(
+    cursor_x: f64,
+    cursor_y: f64,
+    source_label: &str,
+    windows: &[WindowBounds],
+    focus_order: &[String],
+    ui_scale: f64,
+) -> Option<WindowHit> {
+    let rank = |label: &str| -> usize {
+        focus_order
+            .iter()
+            .position(|l| l == label)
+            .unwrap_or(usize::MAX)
+    };
+
+    let mut best: Option<(usize, &WindowBounds)> = None;
+    for win in windows {
+        if win.label == source_label || win.width <= 0.0 || win.height <= 0.0 {
+            continue;
+        }
+        let inside = cursor_x >= win.x
+            && cursor_x < win.x + win.width
+            && cursor_y >= win.y
+            && cursor_y < win.y + win.height;
+        if !inside {
+            continue;
+        }
+        let r = rank(&win.label);
+        let is_better = match best {
+            None => true,
+            Some((best_r, _)) => r < best_r,
+        };
+        if is_better {
+            best = Some((r, win));
+        }
+    }
+
+    best.map(|(_, win)| {
+        let (client_x, client_y) = compute_client_coords(
+            cursor_x,
+            cursor_y,
+            win.x,
+            win.y,
+            win.scale_factor,
+            ui_scale,
+        );
+        WindowHit {
+            label: win.label.clone(),
+            client_x,
+            client_y,
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -728,5 +883,92 @@ mod tests {
         assert_eq!(clamped.height, 728.0);
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn hits_topmost_overlapping_target_window_and_scales_client_coords() {
+        let windows = vec![
+            WindowBounds {
+                label: "main".to_string(),
+                x: 0.0,
+                y: 0.0,
+                width: 1000.0,
+                height: 800.0,
+                scale_factor: 1.0,
+            },
+            WindowBounds {
+                label: "win-2".to_string(),
+                x: 200.0,
+                y: 100.0,
+                width: 900.0,
+                height: 700.0,
+                scale_factor: 1.25,
+            },
+            WindowBounds {
+                label: "win-3".to_string(),
+                x: 200.0,
+                y: 100.0,
+                width: 900.0,
+                height: 700.0,
+                scale_factor: 1.5,
+            },
+        ];
+        let focus_order = vec!["win-3".to_string(), "win-2".to_string(), "main".to_string()];
+
+        let hit = find_drop_target_window(500.0, 250.0, "main", &windows, &focus_order, 1.0)
+            .expect("should hit topmost overlapping window");
+        assert_eq!(hit.label, "win-3");
+        assert!((hit.client_x - 200.0).abs() < 1e-6);
+        assert!((hit.client_y - 100.0).abs() < 1e-6);
+
+        let scaled = compute_client_coords(500.0, 250.0, 200.0, 100.0, 1.25, 1.2);
+        assert!((scaled.0 - 200.0).abs() < 1e-6);
+        assert!((scaled.1 - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn ignores_source_window_and_out_of_bounds_cursor() {
+        let windows = vec![WindowBounds {
+            label: "main".to_string(),
+            x: 100.0,
+            y: 100.0,
+            width: 800.0,
+            height: 600.0,
+            scale_factor: 1.0,
+        }];
+        let focus_order = vec!["main".to_string()];
+
+        assert!(find_drop_target_window(200.0, 200.0, "main", &windows, &focus_order, 1.0).is_none());
+        assert!(find_drop_target_window(50.0, 50.0, "win-2", &windows, &focus_order, 1.0).is_none());
+        assert!(find_drop_target_window(900.0, 200.0, "win-2", &windows, &focus_order, 1.0).is_none());
+    }
+
+    #[test]
+    fn tracks_focus_order_and_drag_hover_cleanup_on_remove() {
+        let state = AppState::default();
+        state.record_window_focus("main");
+        state.record_window_focus("win-2");
+        state.record_window_focus("win-3");
+        state.record_window_focus("main");
+        assert_eq!(
+            state.window_focus_order(),
+            vec!["main".to_string(), "win-3".to_string(), "win-2".to_string()]
+        );
+
+        assert_eq!(state.set_drag_hover_target("main", Some("win-2")), None);
+        assert_eq!(state.set_drag_hover_target("main", Some("win-2")), None);
+        assert_eq!(
+            state.set_drag_hover_target("main", Some("win-3")),
+            Some("win-2".to_string())
+        );
+        assert_eq!(
+            state.remove_window_summary("main"),
+            Some("win-3".to_string())
+        );
+        assert_eq!(state.clear_drag_hover_for_source("main"), None);
+        assert_eq!(
+            state.window_focus_order(),
+            vec!["win-3".to_string(), "win-2".to_string()]
+        );
     }
 }

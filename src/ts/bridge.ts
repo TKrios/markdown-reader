@@ -188,14 +188,98 @@ export async function moveTabToWindow(
   await invoke("move_tab_to_window", { targetLabel, tab });
 }
 
-export async function onReceiveMovedTab(
-  handler: (tab: DetachedTabPayload) => void
+export interface MovedTabPayload extends DetachedTabPayload {
+  dropClientX?: number | null;
+  dropClientY?: number | null;
+}
+
+export interface TabDragTargetInfo {
+  label: string;
+  title: string;
+}
+
+export interface TabDragHoverPayload {
+  sourceLabel: string;
+  fileName: string;
+  isDirty: boolean;
+  clientX: number;
+  clientY: number;
+}
+
+export interface TabDropOutcome {
+  action: "moved" | "detached" | "none";
+  targetLabel: string | null;
+}
+
+export async function updateTabDragHover(
+  fileName: string,
+  isDirty: boolean
+): Promise<TabDragTargetInfo | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<TabDragTargetInfo | null>("update_tab_drag_hover", {
+    fileName,
+    isDirty,
+  });
+}
+
+export async function cancelTabDrag(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("cancel_tab_drag");
+}
+
+export async function dropTabAtCursor(
+  tab: DetachedTabPayload,
+  canDetachToNewWindow: boolean,
+  tabOffsetX: number
+): Promise<TabDropOutcome> {
+  if (!isTauriRuntime()) {
+    return { action: "none", targetLabel: null };
+  }
+  return invoke<TabDropOutcome>("drop_tab_at_cursor", {
+    tab,
+    canDetachToNewWindow,
+    tabOffsetX,
+  });
+}
+
+export async function onTabDragHover(
+  handler: (payload: TabDragHoverPayload) => void
 ): Promise<UnlistenFn | null> {
   if (!isTauriRuntime()) {
     return null;
   }
   const appWindow = getCurrentWindow();
-  return appWindow.listen<DetachedTabPayload>("receive-moved-tab", (event) => {
+  return appWindow.listen<TabDragHoverPayload>("tab-drag-hover", (event) => {
+    if (event.payload && typeof event.payload.fileName === "string") {
+      handler(event.payload);
+    }
+  });
+}
+
+export async function onTabDragLeave(
+  handler: () => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const appWindow = getCurrentWindow();
+  return appWindow.listen("tab-drag-leave", () => {
+    handler();
+  });
+}
+
+export async function onReceiveMovedTab(
+  handler: (tab: MovedTabPayload) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const appWindow = getCurrentWindow();
+  return appWindow.listen<MovedTabPayload>("receive-moved-tab", (event) => {
     if (event.payload && typeof event.payload.rawMarkdown === "string") {
       handler(event.payload);
     }

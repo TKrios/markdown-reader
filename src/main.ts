@@ -2,10 +2,12 @@ import "./styles/fluent.css";
 import "./styles/markdown.css";
 
 import {
+  cancelTabDrag,
   closeCurrentWindow,
   closeWindow,
   createNewWindow,
   detachTabToWindow,
+  dropTabAtCursor,
   focusWindow,
   getCurrentWindowLabel,
   getInitialFile,
@@ -17,6 +19,8 @@ import {
   onReceiveMovedTab,
   onSettingsChanged,
   onSingleInstanceOpenFile,
+  onTabDragHover,
+  onTabDragLeave,
   onWindowFocusChanged,
   onWindowsChanged,
   openMarkdownFile,
@@ -26,10 +30,12 @@ import {
   renderMarkdownSource,
   saveMarkdownFile,
   takeDetachedTab,
+  updateTabDragHover,
   updateWindowSummary,
   wireWindowCloseGuard,
   wireWindowControls,
   type DetachedTabPayload,
+  type MovedTabPayload,
   type OpenWindowInfo,
   type RenderedDocument,
 } from "./ts/bridge";
@@ -84,7 +90,10 @@ const editorCursorStatusEl = document.getElementById("editor-cursor-status") as 
 const markdownBodyEl = document.getElementById("markdown-body") as HTMLElement;
 const settingsBodyEl = document.getElementById("settings-body") as HTMLElement;
 const tabContextMenuEl = document.getElementById("tab-context-menu") as HTMLElement;
+const tabDropIndicatorEl = document.getElementById("tab-drop-indicator") as HTMLElement;
 const dropOverlayEl = document.getElementById("drop-overlay") as HTMLElement;
+const tabDropOverlayEl = document.getElementById("tab-drop-overlay") as HTMLElement;
+const tabDropTitleEl = document.getElementById("tab-drop-title") as HTMLElement;
 const toastEl = document.getElementById("toast") as HTMLElement;
 
 const modeSwitcherEl = document.getElementById("mode-switcher") as HTMLElement;
@@ -304,6 +313,11 @@ const themeController = new ThemeController(themeButtons, (effectiveTheme) => {
   void renderMermaidDiagrams(markdownBodyEl, effectiveTheme);
 });
 
+function clearExternalTabDropUi(): void {
+  tabDropOverlayEl.classList.add("hidden");
+  tabBar.clearExternalDropPreview();
+}
+
 const tabBar = new TabBarController(
   {
     bar: document.getElementById("tabbar") as HTMLElement,
@@ -311,6 +325,7 @@ const tabBar = new TabBarController(
     newTabBtn: document.getElementById("btn-new-tab") as HTMLButtonElement,
     scrollLeftBtn: document.getElementById("btn-tab-scroll-left") as HTMLButtonElement,
     scrollRightBtn: document.getElementById("btn-tab-scroll-right") as HTMLButtonElement,
+    dropIndicator: tabDropIndicatorEl,
   },
   {
     onSelectTab: (tab) => {
@@ -325,6 +340,13 @@ const tabBar = new TabBarController(
     onDetachTab: (tab, coords) => {
       void detachTabIntoNewWindow(tab, coords);
     },
+    onDragHoverMove: (tab) => updateTabDragHover(tab.fileName, tabBar.isTabDirty(tab)),
+    onDragHoverEnd: () => {
+      void cancelTabDrag();
+    },
+    onDropDetachedTab: (tab, coords) => {
+      void handleDropDraggedTab(tab, coords);
+    },
     onTabContextMenu: (tab, coords) => {
       void openTabContextMenu(tab, coords);
     },
@@ -338,6 +360,8 @@ const tabBar = new TabBarController(
   {
     canDetach: isTauriRuntime(),
     alwaysShowBar: settingsController.current.alwaysShowTabBar,
+    welcomeVisible: !settingsController.current.openNewDocumentOnStartup,
+    canTransferSingleTab: false,
   }
 );
 
@@ -908,7 +932,7 @@ async function openTabContextMenu(
   if (tab.id === tabBar.activeTab?.id && editorController.isOpen) {
     tab.rawMarkdown = editorController.content;
   }
-  const canSave = tabBar.isTabDirty(tab) || tab.filePath === null;
+  const canSave = tabBar.isTabDirty(tab);
 
   tabContextMenuEl.innerHTML = "";
   tabContextMenuEl.setAttribute("aria-label", "Tab actions");
@@ -1032,6 +1056,7 @@ function renderWindowSwitcher(windows: OpenWindowInfo[]): void {
   openWindowsList = effectiveWindows;
   const count = effectiveWindows.length;
   const hasMultiple = count > 1;
+  tabBar.setCanTransferSingleTab(hasMultiple);
 
   windowSwitcherCountEl.textContent = String(count);
   windowSwitcherCountEl.classList.toggle("hidden", !hasMultiple);
@@ -1158,6 +1183,7 @@ function syncWindowSummary(): void {
 async function renderActiveTab(tab: DocumentTab): Promise<void> {
   pendingModeScrollPos = null;
   pendingPreviewScrollRestore = null;
+  tabBar.setWelcomeVisible(false);
   tabBar.setActiveId(tab.id);
   docFilenameEl.textContent = tab.fileName;
   updateWordMeta(tab.wordCount, tab.readingTimeMinutes);
@@ -1216,6 +1242,7 @@ function showWelcomeScreen(): void {
   editorController.closeDocument();
   documentShellEl.classList.add("hidden");
   welcomeScreenEl.classList.remove("hidden");
+  tabBar.setWelcomeVisible(true);
   docFilenameEl.textContent = "Markdown Reader";
   docMetaEl.classList.add("hidden");
   resetCopyPathFeedback();
@@ -1290,6 +1317,42 @@ async function detachTabIntoNewWindow(
   }
 }
 
+async function handleDropDraggedTab(
+  tab: DocumentTab,
+  coords: TabDetachCoords
+): Promise<void> {
+  const wasOnlyTab = tabBar.count === 1;
+  const payload = buildDetachedTabPayload(tab);
+  const scaleFactor = settingsController.current.uiScale / 100;
+
+  try {
+    const outcome = await dropTabAtCursor(
+      payload,
+      !wasOnlyTab,
+      coords.offsetX * scaleFactor
+    );
+    if (outcome.action !== "moved" && outcome.action !== "detached") {
+      return;
+    }
+  } catch (err) {
+    showToast(`Could not move tab: ${String(err)}`, true);
+    return;
+  }
+
+  const nextActive = tabBar.removeTab(tab.id);
+  if (nextActive) {
+    await renderActiveTab(nextActive);
+  } else if (wasOnlyTab && isTauriRuntime()) {
+    try {
+      await closeCurrentWindow();
+    } catch {
+      showWelcomeScreen();
+    }
+  } else {
+    showWelcomeScreen();
+  }
+}
+
 function getReplaceableStartupTab(): DocumentTab | null {
   if (tabBar.count !== 1) return null;
   const onlyTab = tabBar.allTabs[0];
@@ -1315,7 +1378,8 @@ function replaceStartupTab(
   return tabBar.replaceTab(replaceable.id, input);
 }
 
-async function openDetachedTabPayload(payload: DetachedTabPayload): Promise<void> {
+async function openDetachedTabPayload(payload: MovedTabPayload): Promise<void> {
+  clearExternalTabDropUi();
   try {
     snapshotActiveTab();
 
@@ -1352,10 +1416,16 @@ async function openDetachedTabPayload(payload: DetachedTabPayload): Promise<void
       isStartupUntitled: false,
     };
 
+    const insertIndex =
+      typeof payload.dropClientX === "number" &&
+      typeof payload.dropClientY === "number"
+        ? tabBar.getDropInsertIndex(payload.dropClientX, payload.dropClientY)
+        : null;
+
     const replaceable = getReplaceableStartupTab();
     const tab = replaceable
       ? replaceStartupTab(replaceable, tabInput)
-      : tabBar.createTab(tabInput);
+      : tabBar.createTab(tabInput, insertIndex ?? undefined);
 
     await renderActiveTab(tab);
   } catch (err) {
@@ -2262,6 +2332,20 @@ async function bootstrap(): Promise<void> {
 
     await onReceiveMovedTab((payload) => {
       void openDetachedTabPayload(payload);
+    });
+
+    await onTabDragHover((hover) => {
+      const inBar = tabBar.showExternalDropPreview(hover.clientX, hover.clientY);
+      if (inBar) {
+        tabDropOverlayEl.classList.add("hidden");
+      } else {
+        tabDropTitleEl.textContent = `Move "${hover.fileName}" to this window`;
+        tabDropOverlayEl.classList.remove("hidden");
+      }
+    });
+
+    await onTabDragLeave(() => {
+      clearExternalTabDropUi();
     });
 
     const detachedTab = await takeDetachedTab();
