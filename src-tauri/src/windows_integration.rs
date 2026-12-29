@@ -150,7 +150,13 @@ pub fn register_file_associations() -> Result<FileAssociationStatus, String> {
 
         let exe_path = std::env::current_exe()
             .map_err(|e| format!("Could not determine application path: {e}"))?;
-        let exe_str = exe_path.to_string_lossy().into_owned();
+        let exe_str = crate::markdown::format_display_path(&exe_path);
+        if exe_str.is_empty()
+            || exe_str.contains('"')
+            || exe_str.chars().any(|c| c.is_control())
+        {
+            return Err("Refusing to register unsafe application executable path".to_string());
+        }
 
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
 

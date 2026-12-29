@@ -2,7 +2,8 @@ export type ViewMode = "read" | "split" | "edit";
 
 export interface EditorCallbacks {
   onLiveContentChange: (content: string) => void;
-  onModeChanged: (mode: ViewMode) => void;
+  onBeforeModeChange?: (currentMode: ViewMode, nextMode: ViewMode) => void;
+  onModeChanged: (mode: ViewMode, previousMode: ViewMode, isUserSwitch: boolean) => void;
   onDirtyStateChanged: (isDirty: boolean) => void;
 }
 
@@ -12,6 +13,7 @@ export interface EditorDomElements {
   documentShell: HTMLElement;
   workspaceGrid: HTMLElement;
   editorPane: HTMLElement;
+  splitResizer: HTMLElement;
   previewPane: HTMLElement;
   textarea: HTMLTextAreaElement;
   cursorStatus: HTMLElement;
@@ -29,6 +31,8 @@ export class EditorController {
   private fileName = "Untitled.md";
   private debounceTimer: number | null = null;
   private hasDocument = false;
+  private lastReportedDirty: boolean | null = null;
+  private lastReportedDocKey = "";
 
   constructor(els: EditorDomElements, callbacks: EditorCallbacks) {
     this.els = els;
@@ -77,7 +81,7 @@ export class EditorController {
 
     this.els.modeSwitcher.classList.remove("hidden");
     this.setMode(options.initialMode ?? "read", false);
-    this.syncDirtyUi();
+    this.syncDirtyUi(true);
     this.updateCursorStatus();
   }
 
@@ -85,7 +89,7 @@ export class EditorController {
     this.filePath = filePath;
     this.fileName = fileName;
     this.savedContent = this.currentContent;
-    this.syncDirtyUi();
+    this.syncDirtyUi(true);
   }
 
   closeDocument(): void {
@@ -98,11 +102,19 @@ export class EditorController {
     this.els.textarea.value = "";
     this.els.modeSwitcher.classList.add("hidden");
     this.setMode("read", false);
-    this.syncDirtyUi();
+    this.syncDirtyUi(true);
   }
 
   setMode(next: ViewMode, triggerRenderIfLeavingEdit = true): void {
     const previous = this.viewMode;
+    if (triggerRenderIfLeavingEdit && next === previous) {
+      return;
+    }
+
+    if (triggerRenderIfLeavingEdit && previous !== next) {
+      this.callbacks.onBeforeModeChange?.(previous, next);
+    }
+
     this.viewMode = next;
 
     this.els.modeButtons.forEach((btn) => {
@@ -115,11 +127,12 @@ export class EditorController {
     this.els.workspaceGrid.classList.add(`mode-${next}`);
 
     this.els.editorPane.classList.toggle("hidden", next === "read");
+    this.els.splitResizer.classList.toggle("hidden", next !== "split");
     this.els.previewPane.classList.toggle("hidden", next === "edit");
 
     if (next === "split" || next === "edit") {
       this.updateCursorStatus();
-      this.els.textarea.focus();
+      this.els.textarea.focus({ preventScroll: true });
     }
 
     if (
@@ -131,7 +144,7 @@ export class EditorController {
       this.callbacks.onLiveContentChange(this.currentContent);
     }
 
-    this.callbacks.onModeChanged(next);
+    this.callbacks.onModeChanged(next, previous, triggerRenderIfLeavingEdit);
   }
 
   toggleReadEdit(): void {
@@ -146,20 +159,35 @@ export class EditorController {
     }
   }
 
-  private syncDirtyUi(): void {
+  private syncDirtyUi(forceNotify = false): void {
     const dirty = this.isDirty;
     this.els.dirtyDot.classList.toggle("hidden", !dirty);
     this.els.saveBtn.disabled = !dirty && this.filePath !== null;
-    this.callbacks.onDirtyStateChanged(dirty);
+
+    const docKey = `${this.hasDocument ? 1 : 0}|${this.filePath ?? ""}|${this.fileName}`;
+    if (
+      forceNotify ||
+      dirty !== this.lastReportedDirty ||
+      docKey !== this.lastReportedDocKey
+    ) {
+      this.lastReportedDirty = dirty;
+      this.lastReportedDocKey = docKey;
+      this.callbacks.onDirtyStateChanged(dirty);
+    }
   }
 
   private updateCursorStatus(): void {
     const text = this.els.textarea.value;
-    const pos = this.els.textarea.selectionStart ?? 0;
-    const before = text.slice(0, pos);
-    const lines = before.split("\n");
-    const line = lines.length;
-    const col = lines[lines.length - 1].length + 1;
+    const pos = Math.min(text.length, this.els.textarea.selectionStart ?? 0);
+    let line = 1;
+    let lastNewlineIdx = -1;
+    for (let i = 0; i < pos; i += 1) {
+      if (text.charCodeAt(i) === 10) {
+        line += 1;
+        lastNewlineIdx = i;
+      }
+    }
+    const col = pos - lastNewlineIdx;
     const chars = text.length;
     this.els.cursorStatus.textContent = `Ln ${line}, Col ${col} · ${chars.toLocaleString()} chars`;
   }

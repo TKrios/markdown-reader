@@ -41,11 +41,18 @@ export interface PlatformInfo {
   micaActive: boolean;
   effectiveTheme: "light" | "dark";
   systemAccent: string | null;
+  isFocused: boolean;
 }
 
 export interface ThemeApplyResult {
   micaActive: boolean;
   effectiveTheme: "light" | "dark";
+}
+
+export interface ThemeModeChangedPayload {
+  mode: ThemeMode;
+  effectiveTheme: "light" | "dark";
+  micaActive: boolean;
 }
 
 export interface FileAssociationStatus {
@@ -70,6 +77,7 @@ export async function getPlatformInfo(): Promise<PlatformInfo> {
       micaActive: false,
       effectiveTheme: prefersDark ? "dark" : "light",
       systemAccent: null,
+      isFocused: document.hasFocus(),
     };
   }
   return invoke<PlatformInfo>("get_platform_info");
@@ -109,11 +117,33 @@ export interface OpenWindowInfo {
   tabCount: number;
 }
 
+export interface DetachedTabPayload {
+  filePath: string | null;
+  fileName: string;
+  parentDir: string | null;
+  baseId: string | null;
+  title: string;
+  rawMarkdown: string;
+  savedMarkdown: string;
+  viewMode: "read" | "split" | "edit";
+  previewScrollTop: number;
+  editorScrollTop: number;
+  isSample: boolean;
+}
+
 export function getCurrentWindowLabel(): string {
   if (!isTauriRuntime()) {
     return "main";
   }
   return getCurrentWindow().label;
+}
+
+export async function closeCurrentWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.close();
+    return;
+  }
+  await getCurrentWindow().close();
 }
 
 export async function createNewWindow(initialFile?: string): Promise<void> {
@@ -122,6 +152,54 @@ export async function createNewWindow(initialFile?: string): Promise<void> {
     return;
   }
   await invoke("create_new_window", { initialFile: initialFile ?? null });
+}
+
+export async function detachTabToWindow(
+  tab: DetachedTabPayload,
+  clientX: number,
+  clientY: number,
+  tabOffsetX: number
+): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<string>("detach_tab_to_window", {
+    tab,
+    clientX,
+    clientY,
+    tabOffsetX,
+  });
+}
+
+export async function takeDetachedTab(): Promise<DetachedTabPayload | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<DetachedTabPayload | null>("take_detached_tab");
+}
+
+export async function moveTabToWindow(
+  targetLabel: string,
+  tab: DetachedTabPayload
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("move_tab_to_window", { targetLabel, tab });
+}
+
+export async function onReceiveMovedTab(
+  handler: (tab: DetachedTabPayload) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const appWindow = getCurrentWindow();
+  return appWindow.listen<DetachedTabPayload>("receive-moved-tab", (event) => {
+    if (event.payload && typeof event.payload.rawMarkdown === "string") {
+      handler(event.payload);
+    }
+  });
 }
 
 export async function listOpenWindows(): Promise<OpenWindowInfo[]> {
@@ -146,6 +224,13 @@ export async function focusWindow(label: string): Promise<void> {
     return;
   }
   await invoke("focus_window", { label });
+}
+
+export async function closeWindow(label: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("close_window", { label });
 }
 
 export async function onWindowsChanged(
@@ -222,12 +307,84 @@ export async function resolveRelativeMarkdown(
 }
 
 export async function setNativeThemeMode(
-  mode: ThemeMode
+  mode: ThemeMode,
+  broadcast = true
 ): Promise<ThemeApplyResult | null> {
   if (!isTauriRuntime()) {
     return null;
   }
-  return invoke<ThemeApplyResult>("set_theme_mode", { mode });
+  return invoke<ThemeApplyResult>("set_theme_mode", { mode, broadcast });
+}
+
+export async function onThemeModeChanged(
+  handler: (payload: ThemeModeChangedPayload) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return listen<ThemeModeChangedPayload>("theme-mode-changed", (event) => {
+    const p = event.payload;
+    if (
+      p &&
+      (p.mode === "system" || p.mode === "light" || p.mode === "dark") &&
+      (p.effectiveTheme === "light" || p.effectiveTheme === "dark")
+    ) {
+      handler(p);
+    }
+  });
+}
+
+export async function setWindowZoom(scaleFactor: number): Promise<void> {
+  const clamped = Math.max(0.5, Math.min(2.0, scaleFactor));
+  if (!isTauriRuntime()) {
+    (document.documentElement.style as unknown as { zoom?: string }).zoom =
+      clamped === 1 ? "" : `${Math.round(clamped * 100)}%`;
+    return;
+  }
+  await invoke("set_window_zoom", { scaleFactor: clamped });
+}
+
+export async function broadcastSettingsChanged(
+  settingsJson: string
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("broadcast_settings_changed", { settingsJson });
+}
+
+export async function onSettingsChanged(
+  handler: (settingsJson: string) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return listen<string>("settings-changed", (event) => {
+    if (typeof event.payload === "string" && event.payload.length > 0) {
+      handler(event.payload);
+    }
+  });
+}
+
+export async function onWindowFocusChanged(
+  handler: (focused: boolean) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) {
+    const onFocus = () => handler(true);
+    const onBlur = () => handler(false);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+    };
+  }
+  const appWindow = getCurrentWindow();
+  return appWindow.listen<boolean>("window-focus-changed", (event) => {
+    if (typeof event.payload === "boolean") {
+      handler(event.payload);
+    }
+  });
 }
 
 export async function onNativeThemeChanged(
@@ -440,17 +597,23 @@ function renderBrowserFallback(
   const parts: string[] = [];
   let inCode = false;
   let codeLang = "";
+  let codeStartLine = 1;
   let codeLines: string[] = [];
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const lineNum = i + 1;
     if (line.startsWith("```")) {
       if (!inCode) {
         inCode = true;
         codeLang = line.slice(3).trim();
+        codeStartLine = lineNum;
         codeLines = [];
       } else {
         const cls = codeLang ? ` class="language-${escapeHtml(codeLang)}"` : "";
-        parts.push(`<pre><code${cls}>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+        parts.push(
+          `<pre data-sourcepos="${codeStartLine}:1-${lineNum}:3"><code${cls}>${escapeHtml(codeLines.join("\n"))}</code></pre>`
+        );
         inCode = false;
       }
       continue;
@@ -465,11 +628,15 @@ function renderBrowserFallback(
       const level = heading[1].length;
       const text = heading[2].trim();
       if (level === 1 && !title) title = text;
-      parts.push(`<h${level}>${formatInline(text)}</h${level}>`);
+      parts.push(
+        `<h${level} data-sourcepos="${lineNum}:1-${lineNum}:${line.length}">${formatInline(text)}</h${level}>`
+      );
     } else if (/^---+$/.test(line.trim())) {
-      parts.push("<hr />");
+      parts.push(`<hr data-sourcepos="${lineNum}:1-${lineNum}:${line.length}" />`);
     } else if (line.trim().length > 0) {
-      parts.push(`<p>${formatInline(line)}</p>`);
+      parts.push(
+        `<p data-sourcepos="${lineNum}:1-${lineNum}:${line.length}">${formatInline(line)}</p>`
+      );
     }
   }
 

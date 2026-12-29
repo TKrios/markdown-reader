@@ -5,15 +5,18 @@ import {
   normalizeHexColor,
 } from "./accent";
 import {
+  broadcastSettingsChanged,
   getFileAssociationStatus,
   getSystemAccentColor,
   openDefaultAppsSettings,
   registerFileAssociations,
+  setWindowZoom,
   type FileAssociationStatus,
 } from "./bridge";
 
 export type AccentMode = "system" | "custom";
 export type ReaderWidthPreset = "narrow" | "standard" | "wide" | "full" | "custom";
+export type SplitWidthPreset = "compact" | "standard" | "wide" | "full" | "custom";
 
 export interface AppSettings {
   readingFontPreset: string;
@@ -26,10 +29,20 @@ export interface AppSettings {
   accentCustom: string;
   readerWidthPreset: ReaderWidthPreset;
   readerWidthCustom: number;
+  splitWidthPreset: SplitWidthPreset;
+  splitWidthCustom: number;
   smoothScrolling: boolean;
+  splitSyncScroll: boolean;
+  alwaysShowTabBar: boolean;
+  showWelcomeSampleButton: boolean;
+  uiScale: number;
 }
 
 const STORAGE_KEY = "markdown-reader.settings.v1";
+
+export const UI_SCALE_MIN = 50;
+export const UI_SCALE_MAX = 200;
+export const UI_SCALE_STEP = 10;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   readingFontPreset: "segoe",
@@ -42,13 +55,25 @@ export const DEFAULT_SETTINGS: AppSettings = {
   accentCustom: DEFAULT_ACCENT_HEX,
   readerWidthPreset: "standard",
   readerWidthCustom: 820,
+  splitWidthPreset: "standard",
+  splitWidthCustom: 1440,
   smoothScrolling: true,
+  splitSyncScroll: true,
+  alwaysShowTabBar: false,
+  showWelcomeSampleButton: true,
+  uiScale: 100,
 };
 
 const READER_WIDTH_PRESET_PX: Record<"narrow" | "standard" | "wide", number> = {
   narrow: 680,
   standard: 820,
   wide: 1040,
+};
+
+const SPLIT_WIDTH_PRESET_PX: Record<"compact" | "standard" | "wide", number> = {
+  compact: 1120,
+  standard: 1440,
+  wide: 1800,
 };
 
 const READING_FONT_STACKS: Record<string, string> = {
@@ -72,7 +97,10 @@ const MONO_FONT_STACKS: Record<string, string> = {
 };
 
 function sanitizeCustomFontName(raw: string): string {
-  return raw.replace(/["'`;{}<>\\]/g, "").trim();
+  return raw
+    .replace(/[\r\n\t"'`;{}<>\\()]/g, "")
+    .trim()
+    .slice(0, 120);
 }
 
 export function resolveReadingFontStack(settings: AppSettings): string {
@@ -111,11 +139,22 @@ export interface SettingsDomElements {
   accentSwatchesContainer: HTMLElement;
   accentColorPicker: HTMLInputElement;
   accentHexInput: HTMLInputElement;
+  // Interface scaling
+  uiScalePresetButtons: NodeListOf<HTMLButtonElement>;
+  uiScaleRange: HTMLInputElement;
+  uiScaleValue: HTMLElement;
   // Reader width & scrolling
   widthPresetButtons: NodeListOf<HTMLButtonElement>;
   widthRange: HTMLInputElement;
   widthValue: HTMLElement;
+  splitWidthPresetButtons: NodeListOf<HTMLButtonElement>;
+  splitWidthRanges: HTMLInputElement[];
+  splitWidthValues: HTMLElement[];
   smoothScrollToggle: HTMLInputElement;
+  splitSyncScrollToggle: HTMLInputElement;
+  alwaysShowTabBarToggle: HTMLInputElement;
+  // Welcome screen
+  welcomeSampleToggle: HTMLInputElement;
   // Typography
   readingSelect: HTMLSelectElement;
   readingCustomRow: HTMLElement;
@@ -132,6 +171,8 @@ export interface SettingsDomElements {
   assocDetailText: HTMLElement;
   assocRegisterBtn: HTMLButtonElement;
   assocOpenDefaultsBtn: HTMLButtonElement;
+  // Per-setting revert buttons
+  resetSettingButtons: NodeListOf<HTMLButtonElement>;
 }
 
 export class SettingsController {
@@ -139,19 +180,25 @@ export class SettingsController {
   private els: SettingsDomElements;
   private onChange: (settings: AppSettings) => void;
   private onNotify: (message: string, isError?: boolean) => void;
+  private onConfirmReset?: () => Promise<boolean>;
   private systemAccentHex: string | null = null;
   private effectiveTheme: "light" | "dark" = "light";
   private swatchButtons: HTMLButtonElement[] = [];
+  private lastSerialized = "";
+  private lastAppliedScale: number | null = null;
 
   constructor(
     els: SettingsDomElements,
     onChange: (settings: AppSettings) => void,
-    onNotify: (message: string, isError?: boolean) => void
+    onNotify: (message: string, isError?: boolean) => void,
+    onConfirmReset?: () => Promise<boolean>
   ) {
     this.els = els;
     this.onChange = onChange;
     this.onNotify = onNotify;
+    this.onConfirmReset = onConfirmReset;
     this.settings = this.load();
+    this.lastSerialized = JSON.stringify(this.settings);
     this.buildAccentSwatches();
     this.wireEvents();
     this.syncControls();
@@ -169,6 +216,43 @@ export class SettingsController {
   setEffectiveTheme(theme: "light" | "dark"): void {
     this.effectiveTheme = theme;
     this.applyAccent();
+  }
+
+  setSplitSyncScroll(enabled: boolean): void {
+    if (this.settings.splitSyncScroll === enabled) return;
+    this.settings.splitSyncScroll = enabled;
+    this.saveAndApply();
+  }
+
+  setUiScale(percent: number): number {
+    const clamped = Math.max(
+      UI_SCALE_MIN,
+      Math.min(UI_SCALE_MAX, Math.round(percent))
+    );
+    if (this.settings.uiScale !== clamped) {
+      this.settings.uiScale = clamped;
+      this.saveAndApply();
+    }
+    return this.settings.uiScale;
+  }
+
+  adjustUiScale(deltaPercent: number): number {
+    const next =
+      Math.round((this.settings.uiScale + deltaPercent) / 5) * 5;
+    return this.setUiScale(next);
+  }
+
+  applyExternalSettingsJson(raw: string): void {
+    if (!raw || raw === this.lastSerialized) return;
+    const next = this.parseSettings(raw);
+    const nextSerialized = JSON.stringify(next);
+    if (nextSerialized === this.lastSerialized) return;
+
+    this.settings = next;
+    this.lastSerialized = nextSerialized;
+    this.syncControls();
+    this.applyToDom();
+    this.onChange(this.current);
   }
 
   setSystemAccent(hex: string | null): void {
@@ -222,9 +306,13 @@ export class SettingsController {
   }
 
   private load(): AppSettings {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    return this.parseSettings(raw);
+  }
+
+  private parseSettings(raw: string): AppSettings {
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) return { ...DEFAULT_SETTINGS };
       const parsed = JSON.parse(raw) as Partial<AppSettings>;
 
       const size =
@@ -261,6 +349,26 @@ export class SettingsController {
           ? parsed.readerWidthCustom
           : DEFAULT_SETTINGS.readerWidthCustom;
 
+      const validSplitWidthPresets: SplitWidthPreset[] = [
+        "compact",
+        "standard",
+        "wide",
+        "full",
+        "custom",
+      ];
+      const splitWidthPreset: SplitWidthPreset =
+        typeof parsed.splitWidthPreset === "string" &&
+        validSplitWidthPresets.includes(parsed.splitWidthPreset as SplitWidthPreset)
+          ? (parsed.splitWidthPreset as SplitWidthPreset)
+          : DEFAULT_SETTINGS.splitWidthPreset;
+
+      const splitWidthCustom =
+        typeof parsed.splitWidthCustom === "number" &&
+        parsed.splitWidthCustom >= 900 &&
+        parsed.splitWidthCustom <= 2400
+          ? parsed.splitWidthCustom
+          : DEFAULT_SETTINGS.splitWidthCustom;
+
       return {
         readingFontPreset:
           typeof parsed.readingFontPreset === "string"
@@ -284,10 +392,30 @@ export class SettingsController {
         accentCustom,
         readerWidthPreset,
         readerWidthCustom,
+        splitWidthPreset,
+        splitWidthCustom,
         smoothScrolling:
           typeof parsed.smoothScrolling === "boolean"
             ? parsed.smoothScrolling
             : DEFAULT_SETTINGS.smoothScrolling,
+        splitSyncScroll:
+          typeof parsed.splitSyncScroll === "boolean"
+            ? parsed.splitSyncScroll
+            : DEFAULT_SETTINGS.splitSyncScroll,
+        alwaysShowTabBar:
+          typeof parsed.alwaysShowTabBar === "boolean"
+            ? parsed.alwaysShowTabBar
+            : DEFAULT_SETTINGS.alwaysShowTabBar,
+        showWelcomeSampleButton:
+          typeof parsed.showWelcomeSampleButton === "boolean"
+            ? parsed.showWelcomeSampleButton
+            : DEFAULT_SETTINGS.showWelcomeSampleButton,
+        uiScale:
+          typeof parsed.uiScale === "number" &&
+          parsed.uiScale >= UI_SCALE_MIN &&
+          parsed.uiScale <= UI_SCALE_MAX
+            ? Math.round(parsed.uiScale)
+            : DEFAULT_SETTINGS.uiScale,
       };
     } catch {
       return { ...DEFAULT_SETTINGS };
@@ -295,7 +423,10 @@ export class SettingsController {
   }
 
   private saveAndApply(): void {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.settings));
+    const serialized = JSON.stringify(this.settings);
+    this.lastSerialized = serialized;
+    window.localStorage.setItem(STORAGE_KEY, serialized);
+    void broadcastSettingsChanged(serialized).catch(() => {});
     this.syncControls();
     this.applyToDom();
     this.onChange(this.current);
@@ -314,17 +445,26 @@ export class SettingsController {
     if (this.settings.readerWidthPreset === "full") {
       root.style.setProperty("--reader-prose-max-width", "100%");
       root.style.setProperty("--reader-card-max-width", "100%");
-      return;
+    } else {
+      const prosePx =
+        this.settings.readerWidthPreset === "custom"
+          ? this.settings.readerWidthCustom
+          : READER_WIDTH_PRESET_PX[this.settings.readerWidthPreset];
+
+      const cardPx = prosePx + 80;
+      root.style.setProperty("--reader-prose-max-width", `${prosePx}px`);
+      root.style.setProperty("--reader-card-max-width", `${cardPx}px`);
     }
 
-    const prosePx =
-      this.settings.readerWidthPreset === "custom"
-        ? this.settings.readerWidthCustom
-        : READER_WIDTH_PRESET_PX[this.settings.readerWidthPreset];
-
-    const cardPx = prosePx + 80;
-    root.style.setProperty("--reader-prose-max-width", `${prosePx}px`);
-    root.style.setProperty("--reader-card-max-width", `${cardPx}px`);
+    if (this.settings.splitWidthPreset === "full") {
+      root.style.setProperty("--split-view-max-width", "100%");
+    } else {
+      const splitPx =
+        this.settings.splitWidthPreset === "custom"
+          ? this.settings.splitWidthCustom
+          : SPLIT_WIDTH_PRESET_PX[this.settings.splitWidthPreset];
+      root.style.setProperty("--split-view-max-width", `${splitPx}px`);
+    }
   }
 
   private applyToDom(): void {
@@ -346,6 +486,11 @@ export class SettingsController {
 
     this.applyReaderWidth();
     this.applyAccent();
+
+    if (this.lastAppliedScale !== this.settings.uiScale) {
+      this.lastAppliedScale = this.settings.uiScale;
+      void setWindowZoom(this.settings.uiScale / 100).catch(() => {});
+    }
   }
 
   private syncAccentControls(): void {
@@ -401,12 +546,57 @@ export class SettingsController {
     }
   }
 
+  private syncScaleControls(): void {
+    this.els.uiScaleValue.textContent = `${this.settings.uiScale}%`;
+    this.els.uiScaleRange.value = String(this.settings.uiScale);
+    this.els.uiScalePresetButtons.forEach((btn) => {
+      const preset = Number.parseInt(btn.dataset.uiScalePreset ?? "", 10);
+      btn.setAttribute("aria-pressed", String(preset === this.settings.uiScale));
+    });
+  }
+
+  private syncSplitWidthControls(): void {
+    this.els.splitWidthPresetButtons.forEach((btn) => {
+      const selected = btn.dataset.splitWidthPreset === this.settings.splitWidthPreset;
+      btn.setAttribute("aria-pressed", String(selected));
+    });
+
+    const label =
+      this.settings.splitWidthPreset === "full"
+        ? "Full"
+        : `${
+            this.settings.splitWidthPreset === "custom"
+              ? this.settings.splitWidthCustom
+              : SPLIT_WIDTH_PRESET_PX[this.settings.splitWidthPreset]
+          }px`;
+    const rangeVal =
+      this.settings.splitWidthPreset === "full"
+        ? "2400"
+        : String(
+            this.settings.splitWidthPreset === "custom"
+              ? this.settings.splitWidthCustom
+              : SPLIT_WIDTH_PRESET_PX[this.settings.splitWidthPreset]
+          );
+
+    for (const el of this.els.splitWidthValues) {
+      el.textContent = label;
+    }
+    for (const range of this.els.splitWidthRanges) {
+      range.value = rangeVal;
+    }
+  }
+
   private syncControls(): void {
     this.els.oledToggle.checked = this.settings.oledDark;
     this.els.smoothScrollToggle.checked = this.settings.smoothScrolling;
+    this.els.splitSyncScrollToggle.checked = this.settings.splitSyncScroll;
+    this.els.alwaysShowTabBarToggle.checked = this.settings.alwaysShowTabBar;
+    this.els.welcomeSampleToggle.checked = this.settings.showWelcomeSampleButton;
 
     this.syncAccentControls();
+    this.syncScaleControls();
     this.syncWidthControls();
+    this.syncSplitWidthControls();
 
     this.els.readingSelect.value = this.settings.readingFontPreset;
     this.els.readingCustomInput.value = this.settings.readingFontCustom;
@@ -424,6 +614,106 @@ export class SettingsController {
       "hidden",
       this.settings.monoFontPreset !== "custom"
     );
+
+    this.syncResetButtons();
+  }
+
+  private isSettingModified(key: string): boolean {
+    switch (key) {
+      case "oledDark":
+        return this.settings.oledDark !== DEFAULT_SETTINGS.oledDark;
+      case "accent":
+        return this.settings.accentMode !== DEFAULT_SETTINGS.accentMode;
+      case "uiScale":
+        return this.settings.uiScale !== DEFAULT_SETTINGS.uiScale;
+      case "readerWidth":
+        return (
+          this.settings.readerWidthPreset !== DEFAULT_SETTINGS.readerWidthPreset ||
+          this.settings.readerWidthCustom !== DEFAULT_SETTINGS.readerWidthCustom
+        );
+      case "splitWidth":
+        return (
+          this.settings.splitWidthPreset !== DEFAULT_SETTINGS.splitWidthPreset ||
+          this.settings.splitWidthCustom !== DEFAULT_SETTINGS.splitWidthCustom
+        );
+      case "smoothScrolling":
+        return this.settings.smoothScrolling !== DEFAULT_SETTINGS.smoothScrolling;
+      case "splitSyncScroll":
+        return this.settings.splitSyncScroll !== DEFAULT_SETTINGS.splitSyncScroll;
+      case "alwaysShowTabBar":
+        return this.settings.alwaysShowTabBar !== DEFAULT_SETTINGS.alwaysShowTabBar;
+      case "showWelcomeSampleButton":
+        return (
+          this.settings.showWelcomeSampleButton !==
+          DEFAULT_SETTINGS.showWelcomeSampleButton
+        );
+      case "readingFont":
+        return this.settings.readingFontPreset !== DEFAULT_SETTINGS.readingFontPreset;
+      case "readingFontSize":
+        return this.settings.readingFontSize !== DEFAULT_SETTINGS.readingFontSize;
+      case "monoFont":
+        return this.settings.monoFontPreset !== DEFAULT_SETTINGS.monoFontPreset;
+      default:
+        return false;
+    }
+  }
+
+  private revertSetting(key: string): void {
+    switch (key) {
+      case "oledDark":
+        this.settings.oledDark = DEFAULT_SETTINGS.oledDark;
+        break;
+      case "accent":
+        this.settings.accentMode = DEFAULT_SETTINGS.accentMode;
+        this.settings.accentCustom = DEFAULT_SETTINGS.accentCustom;
+        void this.refreshSystemAccent();
+        break;
+      case "uiScale":
+        this.settings.uiScale = DEFAULT_SETTINGS.uiScale;
+        break;
+      case "readerWidth":
+        this.settings.readerWidthPreset = DEFAULT_SETTINGS.readerWidthPreset;
+        this.settings.readerWidthCustom = DEFAULT_SETTINGS.readerWidthCustom;
+        break;
+      case "splitWidth":
+        this.settings.splitWidthPreset = DEFAULT_SETTINGS.splitWidthPreset;
+        this.settings.splitWidthCustom = DEFAULT_SETTINGS.splitWidthCustom;
+        break;
+      case "smoothScrolling":
+        this.settings.smoothScrolling = DEFAULT_SETTINGS.smoothScrolling;
+        break;
+      case "splitSyncScroll":
+        this.settings.splitSyncScroll = DEFAULT_SETTINGS.splitSyncScroll;
+        break;
+      case "alwaysShowTabBar":
+        this.settings.alwaysShowTabBar = DEFAULT_SETTINGS.alwaysShowTabBar;
+        break;
+      case "showWelcomeSampleButton":
+        this.settings.showWelcomeSampleButton =
+          DEFAULT_SETTINGS.showWelcomeSampleButton;
+        break;
+      case "readingFont":
+        this.settings.readingFontPreset = DEFAULT_SETTINGS.readingFontPreset;
+        this.settings.readingFontCustom = DEFAULT_SETTINGS.readingFontCustom;
+        break;
+      case "readingFontSize":
+        this.settings.readingFontSize = DEFAULT_SETTINGS.readingFontSize;
+        break;
+      case "monoFont":
+        this.settings.monoFontPreset = DEFAULT_SETTINGS.monoFontPreset;
+        this.settings.monoFontCustom = DEFAULT_SETTINGS.monoFontCustom;
+        break;
+      default:
+        return;
+    }
+    this.saveAndApply();
+  }
+
+  private syncResetButtons(): void {
+    this.els.resetSettingButtons.forEach((btn) => {
+      const key = btn.dataset.resetSetting ?? "";
+      btn.classList.toggle("hidden", !this.isSettingModified(key));
+    });
   }
 
   private renderFileAssociationStatus(status: FileAssociationStatus): void {
@@ -506,6 +796,21 @@ export class SettingsController {
       this.saveAndApply();
     });
 
+    this.els.splitSyncScrollToggle.addEventListener("change", () => {
+      this.settings.splitSyncScroll = this.els.splitSyncScrollToggle.checked;
+      this.saveAndApply();
+    });
+
+    this.els.alwaysShowTabBarToggle.addEventListener("change", () => {
+      this.settings.alwaysShowTabBar = this.els.alwaysShowTabBarToggle.checked;
+      this.saveAndApply();
+    });
+
+    this.els.welcomeSampleToggle.addEventListener("change", () => {
+      this.settings.showWelcomeSampleButton = this.els.welcomeSampleToggle.checked;
+      this.saveAndApply();
+    });
+
     // Accent mode & custom color controls
     this.els.accentModeButtons.forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -534,6 +839,42 @@ export class SettingsController {
         this.settings.accentMode = "custom";
         this.settings.accentCustom = hex;
         this.saveAndApply();
+      }
+    });
+
+    // Interface scaling presets & slider
+    this.els.uiScalePresetButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const preset = Number.parseInt(btn.dataset.uiScalePreset ?? "", 10);
+        if (!Number.isNaN(preset)) {
+          this.setUiScale(preset);
+        }
+      });
+    });
+
+    this.els.uiScaleRange.addEventListener("input", () => {
+      const pct = Number.parseInt(this.els.uiScaleRange.value, 10);
+      if (!Number.isNaN(pct)) {
+        // Preview the target percentage while dragging without zooming under the pointer
+        this.els.uiScaleValue.textContent = `${pct}%`;
+        this.els.uiScalePresetButtons.forEach((btn) => {
+          const preset = Number.parseInt(btn.dataset.uiScalePreset ?? "", 10);
+          btn.setAttribute("aria-pressed", String(preset === pct));
+        });
+      }
+    });
+
+    this.els.uiScaleRange.addEventListener("change", () => {
+      const pct = Number.parseInt(this.els.uiScaleRange.value, 10);
+      if (!Number.isNaN(pct)) {
+        this.setUiScale(pct);
+      }
+    });
+
+    // Sync settings (including OLED Dark Mode & Scaling) when modified in another window
+    window.addEventListener("storage", (event) => {
+      if (event.key === STORAGE_KEY && typeof event.newValue === "string") {
+        this.applyExternalSettingsJson(event.newValue);
       }
     });
 
@@ -566,6 +907,38 @@ export class SettingsController {
         this.saveAndApply();
       }
     });
+
+    // Maximum Split View width presets & sliders (Settings drawer + inline Split View popover)
+    this.els.splitWidthPresetButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const preset = btn.dataset.splitWidthPreset as SplitWidthPreset | undefined;
+        if (!preset) return;
+        this.settings.splitWidthPreset = preset;
+        if (preset === "compact" || preset === "standard" || preset === "wide") {
+          this.settings.splitWidthCustom = SPLIT_WIDTH_PRESET_PX[preset];
+        }
+        this.saveAndApply();
+      });
+    });
+
+    for (const range of this.els.splitWidthRanges) {
+      range.addEventListener("input", () => {
+        const px = Number.parseInt(range.value, 10);
+        if (!Number.isNaN(px)) {
+          this.settings.splitWidthCustom = px;
+          if (px === SPLIT_WIDTH_PRESET_PX.compact) {
+            this.settings.splitWidthPreset = "compact";
+          } else if (px === SPLIT_WIDTH_PRESET_PX.standard) {
+            this.settings.splitWidthPreset = "standard";
+          } else if (px === SPLIT_WIDTH_PRESET_PX.wide) {
+            this.settings.splitWidthPreset = "wide";
+          } else {
+            this.settings.splitWidthPreset = "custom";
+          }
+          this.saveAndApply();
+        }
+      });
+    }
 
     // Typography controls
     this.els.readingSelect.addEventListener("change", () => {
@@ -621,9 +994,25 @@ export class SettingsController {
       }
     });
 
-    this.els.resetBtn.addEventListener("click", () => {
+    this.els.resetBtn.addEventListener("click", async () => {
+      if (this.onConfirmReset) {
+        const confirmed = await this.onConfirmReset();
+        if (!confirmed) return;
+      }
       this.settings = { ...DEFAULT_SETTINGS };
       this.saveAndApply();
+      this.onNotify("Settings reset to defaults.");
+    });
+
+    this.els.resetSettingButtons.forEach((btn) => {
+      btn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const key = btn.dataset.resetSetting;
+        if (key) {
+          this.revertSetting(key);
+        }
+      });
     });
   }
 }

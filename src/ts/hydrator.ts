@@ -1,9 +1,85 @@
-import hljs from "highlight.js";
-import katex from "katex";
-import mermaid from "mermaid";
 import { openExternalUrl, resolveRelativeMarkdown } from "./bridge";
+import { copyTextToClipboard } from "./domUtils";
+
+type HljsModule = typeof import("highlight.js").default;
+type KatexModule = typeof import("katex").default;
+type MermaidModule = typeof import("mermaid").default;
+
+interface HydrateLinkHandlers {
+  baseId: string | null;
+  onOpenLocalMarkdown: (fullPath: string) => void;
+  onError: (message: string) => void;
+}
+
+const MAX_AUTO_HIGHLIGHT_CHARS = 20_000;
+const MAX_MERMAID_CACHE_ENTRIES = 60;
+
+// Curated subset for unlabeled code blocks so highlightAuto stays fast without scanning ~190 grammars
+const COMMON_AUTO_LANGS = [
+  "bash",
+  "c",
+  "cpp",
+  "csharp",
+  "css",
+  "diff",
+  "dockerfile",
+  "go",
+  "ini",
+  "java",
+  "javascript",
+  "json",
+  "kotlin",
+  "lua",
+  "makefile",
+  "markdown",
+  "php",
+  "plaintext",
+  "powershell",
+  "python",
+  "ruby",
+  "rust",
+  "scss",
+  "shell",
+  "sql",
+  "swift",
+  "toml",
+  "typescript",
+  "xml",
+  "yaml",
+];
 
 let mermaidCounter = 0;
+let hljsPromise: Promise<HljsModule> | null = null;
+let katexPromise: Promise<KatexModule> | null = null;
+let mermaidPromise: Promise<MermaidModule> | null = null;
+let lastMermaidConfigKey = "";
+
+const mermaidSvgCache = new Map<string, string>();
+const containerLinkHandlers = new WeakMap<HTMLElement, HydrateLinkHandlers>();
+
+function loadHljs(): Promise<HljsModule> {
+  if (!hljsPromise) {
+    hljsPromise = import("highlight.js").then((mod) => mod.default);
+  }
+  return hljsPromise;
+}
+
+function loadKatex(): Promise<KatexModule> {
+  if (!katexPromise) {
+    katexPromise = Promise.all([
+      import("katex"),
+      import("katex/dist/katex.min.css"),
+    ]).then(([mod]) => mod.default);
+  }
+  return katexPromise;
+}
+
+function loadMermaid(): Promise<MermaidModule> {
+  if (!mermaidPromise) {
+    mermaidPromise = import("mermaid").then((mod) => mod.default);
+  }
+  return mermaidPromise;
+}
 
 const ALERT_ICONS: Record<string, string> = {
   note: `<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>`,
@@ -17,29 +93,136 @@ const COPY_ICON = `<svg viewBox="0 0 16 16" width="12" height="12" fill="current
 
 const CHECK_ICON = `<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>`;
 
-function configureMermaid(theme: "light" | "dark"): void {
+function getMermaidVisualContext(theme: "light" | "dark"): {
+  configKey: string;
+  readingFont: string;
+  isOled: boolean;
+  accentColor: string;
+} {
   const root = document.documentElement;
+  const computed = getComputedStyle(root);
   const readingFont =
-    getComputedStyle(root).getPropertyValue("--font-reading").trim() ||
+    computed.getPropertyValue("--font-reading").trim() ||
     '"Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif';
   const isOled = theme === "dark" && root.classList.contains("oled-dark");
-  const accentColor =
-    getComputedStyle(root).getPropertyValue("--accent").trim() || "#60cdff";
+  const accentColor = computed.getPropertyValue("--accent").trim() || "#60cdff";
+  const configKey = `${theme}|${isOled ? 1 : 0}|${accentColor}|${readingFont}`;
+  return { configKey, readingFont, isOled, accentColor };
+}
+
+function getCachedMermaidSvg(cacheKey: string): string | undefined {
+  const cached = mermaidSvgCache.get(cacheKey);
+  if (cached !== undefined) {
+    // Refresh recency for LRU eviction
+    mermaidSvgCache.delete(cacheKey);
+    mermaidSvgCache.set(cacheKey, cached);
+  }
+  return cached;
+}
+
+function setCachedMermaidSvg(cacheKey: string, svg: string): void {
+  if (mermaidSvgCache.has(cacheKey)) {
+    mermaidSvgCache.delete(cacheKey);
+  } else if (mermaidSvgCache.size >= MAX_MERMAID_CACHE_ENTRIES) {
+    const oldestKey = mermaidSvgCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      mermaidSvgCache.delete(oldestKey);
+    }
+  }
+  mermaidSvgCache.set(cacheKey, svg);
+}
+
+function configureMermaid(
+  mermaid: MermaidModule,
+  theme: "light" | "dark",
+  ctx: ReturnType<typeof getMermaidVisualContext>
+): void {
+  if (lastMermaidConfigKey === ctx.configKey) {
+    return;
+  }
+  lastMermaidConfigKey = ctx.configKey;
 
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
+    linkSchemes: ["http", "https", "mailto"],
+    maxTextSize: 50_000,
+    maxEdges: 500,
     theme: theme === "dark" ? "dark" : "default",
-    themeVariables: isOled
+    themeVariables: ctx.isOled
       ? {
           background: "#000000",
           mainBkg: "#0d0d0d",
           primaryColor: "#141414",
-          primaryBorderColor: accentColor,
+          primaryBorderColor: ctx.accentColor,
           lineColor: "#a0a0a0",
         }
       : undefined,
-    fontFamily: readingFont,
+    fontFamily: ctx.readingFont,
+  });
+}
+
+function ensureDelegatedLinkListener(
+  container: HTMLElement,
+  handlers: HydrateLinkHandlers
+): void {
+  const alreadyWired = containerLinkHandlers.has(container);
+  containerLinkHandlers.set(container, handlers);
+  if (alreadyWired) {
+    return;
+  }
+
+  container.addEventListener("click", async (event) => {
+    const target = event.target as HTMLElement | null;
+    const anchor = target?.closest<HTMLAnchorElement>("a[href]");
+    if (!anchor || !container.contains(anchor)) {
+      return;
+    }
+
+    const activeHandlers = containerLinkHandlers.get(container);
+    if (!activeHandlers) return;
+
+    const href = anchor.getAttribute("href") ?? "";
+    if (!href) return;
+
+    event.preventDefault();
+
+    if (href.startsWith("#")) {
+      const rawId = href.slice(1);
+      let targetId = rawId;
+      try {
+        targetId = decodeURIComponent(rawId);
+      } catch {
+        // Keep raw fragment if percent-encoding is malformed
+      }
+      const heading =
+        document.getElementById(targetId) ??
+        document.getElementById(`user-content-${targetId}`);
+      const smooth = document.documentElement.classList.contains("smooth-scroll");
+      heading?.scrollIntoView({
+        behavior: smooth ? "smooth" : "auto",
+        block: "start",
+      });
+      return;
+    }
+
+    if (/^(https?:|mailto:)/i.test(href)) {
+      try {
+        await openExternalUrl(href);
+      } catch (err) {
+        activeHandlers.onError(`Could not open external link: ${String(err)}`);
+      }
+      return;
+    }
+
+    if (/\.(md|markdown|mdown|mkd|mkdn|mdx)([#?].*)?$/i.test(href)) {
+      try {
+        const fullPath = await resolveRelativeMarkdown(href, activeHandlers.baseId);
+        activeHandlers.onOpenLocalMarkdown(fullPath);
+      } catch (err) {
+        activeHandlers.onError(String(err));
+      }
+    }
   });
 }
 
@@ -47,21 +230,42 @@ export async function renderMermaidDiagrams(
   container: HTMLElement,
   theme: "light" | "dark"
 ): Promise<void> {
-  const nodes = container.querySelectorAll<HTMLElement>(".mermaid-container[data-mermaid-source]");
+  const nodes = container.querySelectorAll<HTMLElement>(
+    ".mermaid-container[data-mermaid-source]"
+  );
   if (nodes.length === 0) {
     return;
   }
 
-  configureMermaid(theme);
+  const ctx = getMermaidVisualContext(theme);
+  const uncachedNodes: Array<{ node: HTMLElement; source: string; cacheKey: string }> = [];
 
   for (const node of nodes) {
     const source = node.dataset.mermaidSource ?? "";
     if (!source.trim()) continue;
 
+    const cacheKey = `${ctx.configKey}\u0000${source}`;
+    const cachedSvg = getCachedMermaidSvg(cacheKey);
+    if (cachedSvg !== undefined) {
+      node.innerHTML = cachedSvg;
+    } else {
+      uncachedNodes.push({ node, source, cacheKey });
+    }
+  }
+
+  if (uncachedNodes.length === 0) {
+    return;
+  }
+
+  const mermaid = await loadMermaid();
+  configureMermaid(mermaid, theme, ctx);
+
+  for (const { node, source, cacheKey } of uncachedNodes) {
     mermaidCounter += 1;
     const renderId = `mermaid-svg-${mermaidCounter}`;
     try {
       const { svg } = await mermaid.render(renderId, source);
+      setCachedMermaidSvg(cacheKey, svg);
       node.innerHTML = svg;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -77,12 +281,11 @@ export async function renderMermaidDiagrams(
 export async function hydrateDocument(
   container: HTMLElement,
   theme: "light" | "dark",
-  handlers: {
-    baseId: string | null;
-    onOpenLocalMarkdown: (fullPath: string) => void;
-    onError: (message: string) => void;
-  }
+  handlers: HydrateLinkHandlers
 ): Promise<void> {
+  // 0. Ensure single delegated link handler is wired for this container
+  ensureDelegatedLinkListener(container, handlers);
+
   // 1. Enhance GitHub Alerts with crisp Fluent/Octicon SVG icons
   container.querySelectorAll<HTMLElement>(".markdown-alert").forEach((alertEl) => {
     const titleEl = alertEl.querySelector<HTMLElement>(".markdown-alert-title");
@@ -105,38 +308,62 @@ export async function hydrateDocument(
     wrapper.appendChild(table);
   });
 
-  // 3. Render KaTeX inline & display math
-  container.querySelectorAll<HTMLElement>("[data-math-style]").forEach((mathEl) => {
-    const displayMode = mathEl.dataset.mathStyle === "display";
-    const tex = mathEl.textContent ?? "";
-    const target = document.createElement(displayMode ? "div" : "span");
-    if (displayMode) {
-      target.className = "math-display-wrapper";
-    }
-    try {
-      katex.render(tex, target, {
-        displayMode,
-        throwOnError: false,
-        strict: "ignore",
-      });
-    } catch {
-      target.textContent = tex;
-    }
+  // 3. Render KaTeX inline & display math (lazily loading KaTeX + CSS only when present)
+  const mathNodes = container.querySelectorAll<HTMLElement>("[data-math-style]");
+  if (mathNodes.length > 0) {
+    const katex = await loadKatex();
+    mathNodes.forEach((mathEl) => {
+      const displayMode = mathEl.dataset.mathStyle === "display";
+      const tex = mathEl.textContent ?? "";
+      const target = document.createElement(displayMode ? "div" : "span");
+      if (displayMode) {
+        target.className = "math-display-wrapper";
+      }
+      try {
+        katex.render(tex, target, {
+          displayMode,
+          throwOnError: false,
+          strict: "ignore",
+          trust: false,
+          maxSize: 100,
+          maxExpand: 200,
+        });
+      } catch {
+        target.textContent = tex;
+      }
 
-    // If Comrak wrapped a display math block inside a <pre><code>, replace the whole <pre>
-    if (
-      displayMode &&
-      mathEl.tagName === "CODE" &&
-      mathEl.parentElement?.tagName === "PRE"
-    ) {
-      mathEl.parentElement.replaceWith(target);
-    } else {
-      mathEl.replaceWith(target);
-    }
-  });
+      // If Comrak wrapped a display math block inside a <pre><code>, replace the whole <pre>
+      if (
+        displayMode &&
+        mathEl.tagName === "CODE" &&
+        mathEl.parentElement?.tagName === "PRE"
+      ) {
+        const sourcepos =
+          mathEl.parentElement.getAttribute("data-sourcepos") ??
+          mathEl.getAttribute("data-sourcepos");
+        if (sourcepos) {
+          target.setAttribute("data-sourcepos", sourcepos);
+        }
+        mathEl.parentElement.replaceWith(target);
+      } else {
+        const sourcepos = mathEl.getAttribute("data-sourcepos");
+        if (sourcepos) {
+          target.setAttribute("data-sourcepos", sourcepos);
+        }
+        mathEl.replaceWith(target);
+      }
+    });
+  }
 
-  // 4. Convert Mermaid code blocks & syntax-highlight standard code blocks
+  // 4. Convert Mermaid code blocks & lazily syntax-highlight standard code blocks
   const preBlocks = Array.from(container.querySelectorAll<HTMLPreElement>("pre"));
+  const codeBlocksToHighlight: Array<{
+    pre: HTMLPreElement;
+    code: HTMLElement;
+    rawLang: string;
+    rawCode: string;
+  }> = [];
+
   for (const pre of preBlocks) {
     const code = pre.querySelector("code");
     if (!code) continue;
@@ -148,101 +375,90 @@ export async function hydrateDocument(
       const mermaidBox = document.createElement("div");
       mermaidBox.className = "mermaid-container";
       mermaidBox.dataset.mermaidSource = code.textContent ?? "";
+      const sourcepos = pre.getAttribute("data-sourcepos");
+      if (sourcepos) {
+        mermaidBox.setAttribute("data-sourcepos", sourcepos);
+      }
       pre.replaceWith(mermaidBox);
       continue;
     }
 
-    const rawCode = code.textContent ?? "";
-    if (rawLang && hljs.getLanguage(rawLang)) {
-      code.innerHTML = hljs.highlight(rawCode, {
-        language: rawLang,
-        ignoreIllegals: true,
-      }).value;
-      code.classList.add("hljs");
-    } else if (rawCode.trim().length > 0) {
-      const auto = hljs.highlightAuto(rawCode);
-      code.innerHTML = auto.value;
-      code.classList.add("hljs");
-    }
-
-    // Wrap code block with Fluent header bar and copy button
-    const wrapper = document.createElement("div");
-    wrapper.className = "code-block-wrapper";
-
-    const header = document.createElement("div");
-    header.className = "code-block-header";
-
-    const langLabel = document.createElement("span");
-    langLabel.className = "code-lang";
-    langLabel.textContent = rawLang || "code";
-
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "code-copy-btn";
-    copyBtn.innerHTML = `${COPY_ICON}<span>Copy</span>`;
-    copyBtn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(rawCode);
-        copyBtn.classList.add("copied");
-        copyBtn.innerHTML = `${CHECK_ICON}<span>Copied</span>`;
-        window.setTimeout(() => {
-          copyBtn.classList.remove("copied");
-          copyBtn.innerHTML = `${COPY_ICON}<span>Copy</span>`;
-        }, 1600);
-      } catch {
-        handlers.onError("Could not copy code to clipboard.");
-      }
+    codeBlocksToHighlight.push({
+      pre,
+      code,
+      rawLang,
+      rawCode: code.textContent ?? "",
     });
-
-    header.appendChild(langLabel);
-    header.appendChild(copyBtn);
-
-    pre.parentNode?.insertBefore(wrapper, pre);
-    wrapper.appendChild(header);
-    wrapper.appendChild(pre);
   }
 
-  // 5. Render all Mermaid diagrams with the active Light/Dark theme
+  if (codeBlocksToHighlight.length > 0) {
+    const needsHighlight = codeBlocksToHighlight.some(
+      ({ rawLang, rawCode }) =>
+        (rawLang.length > 0 && rawCode.length > 0) ||
+        (rawCode.trim().length > 0 && rawCode.length <= MAX_AUTO_HIGHLIGHT_CHARS)
+    );
+    const hljs = needsHighlight ? await loadHljs() : null;
+
+    for (const { pre, code, rawLang, rawCode } of codeBlocksToHighlight) {
+      if (hljs) {
+        if (rawLang && hljs.getLanguage(rawLang)) {
+          code.innerHTML = hljs.highlight(rawCode, {
+            language: rawLang,
+            ignoreIllegals: true,
+          }).value;
+          code.classList.add("hljs");
+        } else if (
+          rawCode.trim().length > 0 &&
+          rawCode.length <= MAX_AUTO_HIGHLIGHT_CHARS
+        ) {
+          const auto = hljs.highlightAuto(rawCode, COMMON_AUTO_LANGS);
+          code.innerHTML = auto.value;
+          code.classList.add("hljs");
+        }
+      }
+
+      // Wrap code block with Fluent header bar and copy button
+      const wrapper = document.createElement("div");
+      wrapper.className = "code-block-wrapper";
+      const preSourcepos = pre.getAttribute("data-sourcepos");
+      if (preSourcepos) {
+        wrapper.setAttribute("data-sourcepos", preSourcepos);
+      }
+
+      const header = document.createElement("div");
+      header.className = "code-block-header";
+
+      const langLabel = document.createElement("span");
+      langLabel.className = "code-lang";
+      langLabel.textContent = rawLang || "code";
+
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "code-copy-btn";
+      copyBtn.innerHTML = `${COPY_ICON}<span>Copy</span>`;
+      copyBtn.addEventListener("click", async () => {
+        const ok = await copyTextToClipboard(rawCode);
+        if (ok) {
+          copyBtn.classList.add("copied");
+          copyBtn.innerHTML = `${CHECK_ICON}<span>Copied</span>`;
+          window.setTimeout(() => {
+            copyBtn.classList.remove("copied");
+            copyBtn.innerHTML = `${COPY_ICON}<span>Copy</span>`;
+          }, 1600);
+        } else {
+          handlers.onError("Could not copy code to clipboard.");
+        }
+      });
+
+      header.appendChild(langLabel);
+      header.appendChild(copyBtn);
+
+      pre.parentNode?.insertBefore(wrapper, pre);
+      wrapper.appendChild(header);
+      wrapper.appendChild(pre);
+    }
+  }
+
+  // 5. Render all Mermaid diagrams with the active Light/Dark theme (lazily loading Mermaid)
   await renderMermaidDiagrams(container, theme);
-
-  // 6. Wire links: #anchors scroll smoothly, external links open in browser, relative .md links open in reader
-  container.querySelectorAll<HTMLAnchorElement>("a[href]").forEach((anchor) => {
-    const href = anchor.getAttribute("href") ?? "";
-    if (!href) return;
-
-    anchor.addEventListener("click", async (event) => {
-      event.preventDefault();
-
-      if (href.startsWith("#")) {
-        const targetId = decodeURIComponent(href.slice(1));
-        const target =
-          document.getElementById(targetId) ??
-          document.getElementById(`user-content-${targetId}`);
-        const smooth = document.documentElement.classList.contains("smooth-scroll");
-        target?.scrollIntoView({
-          behavior: smooth ? "smooth" : "auto",
-          block: "start",
-        });
-        return;
-      }
-
-      if (/^(https?:|mailto:)/i.test(href)) {
-        try {
-          await openExternalUrl(href);
-        } catch (err) {
-          handlers.onError(`Could not open external link: ${String(err)}`);
-        }
-        return;
-      }
-
-      if (/\.(md|markdown|mdown|mkd|mkdn|mdx)([#?].*)?$/i.test(href)) {
-        try {
-          const fullPath = await resolveRelativeMarkdown(href, handlers.baseId);
-          handlers.onOpenLocalMarkdown(fullPath);
-        } catch (err) {
-          handlers.onError(String(err));
-        }
-      }
-    });
-  });
 }

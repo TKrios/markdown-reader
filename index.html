@@ -14,7 +14,7 @@
     <div id="app" class="app-shell">
       <!-- Custom Windows 11 Fluent Title Bar -->
       <header id="titlebar" class="titlebar" data-tauri-drag-region>
-        <div class="titlebar-left" data-tauri-drag-region>
+        <div id="titlebar-left" class="titlebar-left" data-tauri-drag-region>
           <div class="app-logo" aria-hidden="true" data-tauri-drag-region>
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none">
               <rect x="1.5" y="1.5" width="21" height="21" rx="5.2" fill="url(#tb-grad)" />
@@ -79,19 +79,35 @@
             </button>
           </div>
 
-          <button
-            id="btn-open"
-            class="fluent-btn subtle-btn"
-            type="button"
-            title="Open Markdown files (Ctrl+O)"
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
-              <path d="M1.75 2A1.75 1.75 0 0 0 0 3.75v8.5C0 13.216.784 14 1.75 14h12.5A1.75 1.75 0 0 0 16 12.25v-6.5A1.75 1.75 0 0 0 14.25 4H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 2.26 5.55 2 5 2H1.75ZM1.5 3.75a.25.25 0 0 1 .25-.25H5c.08 0 .15.037.2.1l.9 1.2c.33.44.85.7 1.4.7h6.75a.25.25 0 0 1 .25.25v6.5a.25.25 0 0 1-.25.25H1.75a.25.25 0 0 1-.25-.25v-8.5Z" />
-            </svg>
-            <span>Open</span>
-          </button>
+          <div id="open-split-btn" class="open-split-btn" role="group" aria-label="Open file options">
+            <button
+              id="btn-open"
+              class="fluent-btn subtle-btn open-split-primary"
+              type="button"
+              title="Open Markdown files (Ctrl+O)"
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+                <path d="M1.75 2A1.75 1.75 0 0 0 0 3.75v8.5C0 13.216.784 14 1.75 14h12.5A1.75 1.75 0 0 0 16 12.25v-6.5A1.75 1.75 0 0 0 14.25 4H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 2.26 5.55 2 5 2H1.75ZM1.5 3.75a.25.25 0 0 1 .25-.25H5c.08 0 .15.037.2.1l.9 1.2c.33.44.85.7 1.4.7h6.75a.25.25 0 0 1 .25.25v6.5a.25.25 0 0 1-.25.25H1.75a.25.25 0 0 1-.25-.25v-8.5Z" />
+              </svg>
+              <span>Open</span>
+            </button>
+            <span class="open-split-divider" aria-hidden="true"></span>
+            <button
+              id="btn-open-menu"
+              class="fluent-btn subtle-btn open-split-toggle"
+              type="button"
+              title="Recent files"
+              aria-label="Recent files"
+              aria-haspopup="menu"
+              aria-expanded="false"
+            >
+              <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
+                <path d="M2.5 4.25 6 7.75l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </div>
 
-          <div id="titlebar-welcome-actions" class="titlebar-welcome-actions">
+          <div id="titlebar-tab-actions" class="titlebar-tab-actions">
             <button
               id="btn-titlebar-new-tab"
               class="fluent-btn icon-only-btn"
@@ -103,43 +119,46 @@
                 <path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
               </svg>
             </button>
-
-            <button
-              id="btn-titlebar-new-window"
-              class="fluent-btn icon-only-btn"
-              type="button"
-              title="New Window (Ctrl+Shift+N)"
-              aria-label="New Window"
-            >
-              <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
-                <path d="M2.5 2A1.5 1.5 0 0 0 1 3.5v7A1.5 1.5 0 0 0 2.5 12h1v-1.25h-1a.25.25 0 0 1-.25-.25V5h9.5v1h1.25V3.5A1.5 1.5 0 0 0 11.5 2h-9ZM2.25 3.5a.25.25 0 0 1 .25-.25h9a.25.25 0 0 1 .25.25v.25h-9.5V3.5Z" />
-                <path d="M6.5 6.5A1.5 1.5 0 0 0 5 8v4.5A1.5 1.5 0 0 0 6.5 14h7a1.5 1.5 0 0 0 1.5-1.5V8a1.5 1.5 0 0 0-1.5-1.5h-7ZM6.25 8a.25.25 0 0 1 .25-.25h7a.25.25 0 0 1 .25.25v4.5a.25.25 0 0 1-.25.25h-7a.25.25 0 0 1-.25-.25V8Z" />
-              </svg>
-            </button>
           </div>
 
-          <div id="window-switcher-wrap" class="window-switcher-wrap hidden">
-            <button
-              id="btn-window-switcher"
-              class="fluent-btn subtle-btn window-switcher-btn"
-              type="button"
-              title="Switch open windows"
-              aria-label="Switch open windows"
-              aria-haspopup="menu"
-              aria-expanded="false"
-            >
-              <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
-                <path d="M2.5 2A1.5 1.5 0 0 0 1 3.5v7A1.5 1.5 0 0 0 2.5 12h1v-1.25h-1a.25.25 0 0 1-.25-.25V5h9.5v1h1.25V3.5A1.5 1.5 0 0 0 11.5 2h-9ZM2.25 3.5a.25.25 0 0 1 .25-.25h9a.25.25 0 0 1 .25.25v.25h-9.5V3.5Z" />
-                <path d="M6.5 6.5A1.5 1.5 0 0 0 5 8v4.5A1.5 1.5 0 0 0 6.5 14h7a1.5 1.5 0 0 0 1.5-1.5V8a1.5 1.5 0 0 0-1.5-1.5h-7ZM6.25 8a.25.25 0 0 1 .25-.25h7a.25.25 0 0 1 .25.25v4.5a.25.25 0 0 1-.25.25h-7a.25.25 0 0 1-.25-.25V8Z" />
-              </svg>
-              <span id="window-switcher-count" class="window-count-badge">2</span>
-            </button>
-            <div
-              id="window-switcher-menu"
-              class="window-switcher-menu hidden"
-              role="menu"
-              aria-label="Open windows"
-            ></div>
+          <div id="titlebar-window-slot" class="titlebar-window-slot">
+            <div id="window-switcher-wrap" class="window-switcher-wrap">
+              <div id="window-split-btn" class="window-split-btn" role="group" aria-label="Window options">
+                <button
+                  id="btn-titlebar-new-window"
+                  class="fluent-btn icon-only-btn window-split-primary"
+                  type="button"
+                  title="New Window (Ctrl+Shift+N)"
+                  aria-label="New Window"
+                >
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+                    <path d="M2.5 2A1.5 1.5 0 0 0 1 3.5v7A1.5 1.5 0 0 0 2.5 12h1v-1.25h-1a.25.25 0 0 1-.25-.25V5h9.5v1h1.25V3.5A1.5 1.5 0 0 0 11.5 2h-9ZM2.25 3.5a.25.25 0 0 1 .25-.25h9a.25.25 0 0 1 .25.25v.25h-9.5V3.5Z" />
+                    <path d="M6.5 6.5A1.5 1.5 0 0 0 5 8v4.5A1.5 1.5 0 0 0 6.5 14h7a1.5 1.5 0 0 0 1.5-1.5V8a1.5 1.5 0 0 0-1.5-1.5h-7ZM6.25 8a.25.25 0 0 1 .25-.25h7a.25.25 0 0 1 .25.25v4.5a.25.25 0 0 1-.25.25h-7a.25.25 0 0 1-.25-.25V8Z" />
+                  </svg>
+                </button>
+                <span class="window-split-divider" aria-hidden="true"></span>
+                <button
+                  id="btn-window-switcher"
+                  class="fluent-btn subtle-btn window-split-toggle"
+                  type="button"
+                  title="Open windows"
+                  aria-label="Open windows"
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                >
+                  <span id="window-switcher-count" class="window-count-badge hidden">1</span>
+                  <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
+                    <path d="M2.5 4.25 6 7.75l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </div>
+              <div
+                id="window-switcher-menu"
+                class="window-switcher-menu hidden"
+                role="menu"
+                aria-label="Open windows"
+              ></div>
+            </div>
           </div>
 
           <div class="segmented-control theme-segmented" role="group" aria-label="Color theme">
@@ -223,8 +242,30 @@
 
       <!-- Windows 11 Fluent Tab Bar -->
       <nav id="tabbar" class="tabbar hidden" aria-label="Open Markdown documents">
-        <div id="tab-list" class="tab-list" role="tablist"></div>
-        <div class="tabbar-controls">
+        <div class="tabbar-strip">
+          <button
+            id="btn-tab-scroll-left"
+            class="fluent-btn icon-only-btn tab-scroll-btn hidden"
+            type="button"
+            title="Scroll tabs left"
+            aria-label="Scroll tabs left"
+          >
+            <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+              <path d="M7.5 2.25 3.75 6l3.75 3.75" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <div id="tab-list" class="tab-list" role="tablist"></div>
+          <button
+            id="btn-tab-scroll-right"
+            class="fluent-btn icon-only-btn tab-scroll-btn hidden"
+            type="button"
+            title="Scroll tabs right"
+            aria-label="Scroll tabs right"
+          >
+            <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+              <path d="M4.5 2.25 8.25 6 4.5 9.75" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
           <button
             id="btn-new-tab"
             class="fluent-btn icon-only-btn tabbar-action-btn"
@@ -236,19 +277,8 @@
               <path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
             </svg>
           </button>
-          <button
-            id="btn-tabbar-new-window"
-            class="fluent-btn icon-only-btn tabbar-action-btn"
-            type="button"
-            title="Open New Window (Ctrl+Shift+N)"
-            aria-label="Open New Window"
-          >
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
-              <path d="M2.5 2A1.5 1.5 0 0 0 1 3.5v7A1.5 1.5 0 0 0 2.5 12h1v-1.25h-1a.25.25 0 0 1-.25-.25V5h9.5v1h1.25V3.5A1.5 1.5 0 0 0 11.5 2h-9ZM2.25 3.5a.25.25 0 0 1 .25-.25h9a.25.25 0 0 1 .25.25v.25h-9.5V3.5Z" />
-              <path d="M6.5 6.5A1.5 1.5 0 0 0 5 8v4.5A1.5 1.5 0 0 0 6.5 14h7a1.5 1.5 0 0 0 1.5-1.5V8a1.5 1.5 0 0 0-1.5-1.5h-7ZM6.25 8a.25.25 0 0 1 .25-.25h7a.25.25 0 0 1 .25.25v4.5a.25.25 0 0 1-.25.25h-7a.25.25 0 0 1-.25-.25V8Z" />
-            </svg>
-          </button>
         </div>
+        <div id="tabbar-right-controls" class="tabbar-controls"></div>
       </nav>
 
       <!-- Main Scrollable Viewport -->
@@ -299,56 +329,95 @@
                 <span>View Sample</span>
               </button>
             </div>
-
-            <div class="feature-pills" aria-label="Supported Markdown features">
-              <span class="pill">Multi-Tab &amp; Windows</span>
-              <span class="pill">Read / Split / Edit</span>
-              <span class="pill">GFM &amp; Alerts</span>
-              <span class="pill">KaTeX &amp; Mermaid</span>
-              <span class="pill">System Accent</span>
-              <span class="pill">OLED Dark Mode</span>
-            </div>
           </div>
         </section>
 
         <!-- Active Document Surface -->
         <div id="document-shell" class="document-shell hidden">
           <div class="document-card">
-            <div class="doc-header-bar">
-              <span id="doc-path" class="doc-path"></span>
+            <div id="doc-header-bar" class="doc-header-bar">
+              <div class="doc-path-group">
+                <span id="doc-path" class="doc-path"></span>
+                <button
+                  id="btn-copy-path"
+                  class="fluent-btn icon-only-btn doc-copy-path-btn hidden"
+                  type="button"
+                  title="Copy file path"
+                  aria-label="Copy file path"
+                >
+                  <svg class="icon-copy" viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                    <path d="M4 2.5A1.5 1.5 0 0 1 5.5 1h6A1.5 1.5 0 0 1 13 2.5v8a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 4 10.5v-8ZM5.5 2.25a.25.25 0 0 0-.25.25v8c0 .138.112.25.25.25h6a.25.25 0 0 0 .25-.25v-8a.25.25 0 0 0-.25-.25h-6Z" />
+                    <path d="M2.5 4.5a.25.25 0 0 0-.25.25v8.75c0 .138.112.25.25.25h6.75a.25.25 0 0 0 .25-.25V13h1.25v.5A1.5 1.5 0 0 1 9.25 15H2.5A1.5 1.5 0 0 1 1 13.5V4.75A1.5 1.5 0 0 1 2.5 3.25H3v1.25h-.5Z" />
+                  </svg>
+                  <svg class="icon-copied hidden" viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                    <path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 1 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z" />
+                  </svg>
+                </button>
+              </div>
               <div class="doc-header-actions">
                 <button
-                  id="btn-save"
-                  class="fluent-btn subtle-btn compact-btn"
+                  id="btn-split-width"
+                  class="fluent-btn subtle-btn compact-btn split-width-btn hidden"
                   type="button"
-                  title="Save changes (Ctrl+S)"
-                  disabled
+                  title="Change Split View width"
+                  aria-haspopup="dialog"
+                  aria-expanded="false"
                 >
-                  Save
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                    <path d="M5.28 4.22a.75.75 0 0 1 0 1.06L3.56 7h8.88l-1.72-1.72a.75.75 0 0 1 1.06-1.06l3 3a.75.75 0 0 1 0 1.06l-3 3a.75.75 0 1 1-1.06-1.06L12.44 8.5H3.56l1.72 1.72a.75.75 0 1 1-1.06 1.06l-3-3a.75.75 0 0 1 0-1.06l3-3a.75.75 0 0 1 1.06 0Z" />
+                  </svg>
+                  <span id="split-width-btn-label">1440px</span>
                 </button>
                 <button
-                  id="btn-save-as"
-                  class="fluent-btn subtle-btn compact-btn"
+                  id="btn-sync-scroll"
+                  class="fluent-btn subtle-btn compact-btn sync-scroll-btn hidden"
                   type="button"
-                  title="Save As (Ctrl+Shift+S)"
+                  title="Synchronize scrolling in Split View"
+                  aria-pressed="true"
                 >
-                  Save As
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                    <path d="M5.25 1.5a.75.75 0 0 1 .75.75v8.69l1.72-1.72a.75.75 0 1 1 1.06 1.06l-3 3a.75.75 0 0 1-1.06 0l-3-3a.75.75 0 1 1 1.06-1.06l1.72 1.72V2.25a.75.75 0 0 1 .75-.75Zm5.5 13a.75.75 0 0 1-.75-.75V5.06L8.28 6.78a.75.75 0 0 1-1.06-1.06l3-3a.75.75 0 0 1 1.06 0l3 3a.75.75 0 1 1-1.06 1.06L11.5 5.06v8.69a.75.75 0 0 1-.75.75Z" />
+                  </svg>
+                  <span>Sync Scroll</span>
                 </button>
+                <div id="save-split-btn" class="save-split-btn" role="group" aria-label="Save options">
+                  <button
+                    id="btn-save"
+                    class="fluent-btn subtle-btn compact-btn save-split-primary"
+                    type="button"
+                    title="Save changes (Ctrl+S)"
+                    aria-label="Save"
+                    disabled
+                  >
+                    <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+                      <path d="M2 2.5A1.5 1.5 0 0 1 3.5 1h7.379a1.5 1.5 0 0 1 1.06.44l2.122 2.12A1.5 1.5 0 0 1 14.5 4.622V13.5a1.5 1.5 0 0 1-1.5 1.5H3.5A1.5 1.5 0 0 1 2 13.5v-11Zm1.5-.25a.25.25 0 0 0-.25.25v11c0 .138.112.25.25.25h.75V9.5A1.5 1.5 0 0 1 5.75 8h4.5a1.5 1.5 0 0 1 1.5 1.5v4.25H13a.25.25 0 0 0 .25-.25V4.621a.25.25 0 0 0-.073-.177l-2.121-2.12A.25.25 0 0 0 10.879 2.25H10.5V4.5A1.5 1.5 0 0 1 9 6H5.75A1.5 1.5 0 0 1 4.25 4.5V2.25H3.5Zm2 0V4.5c0 .138.112.25.25.25H9a.25.25 0 0 0 .25-.25V2.25H5.5Zm5 11.5V9.5a.25.25 0 0 0-.25-.25h-4.5a.25.25 0 0 0-.25.25v4.25h5Z" />
+                    </svg>
+                  </button>
+                  <span class="save-split-divider" aria-hidden="true"></span>
+                  <button
+                    id="btn-save-menu"
+                    class="fluent-btn subtle-btn compact-btn save-split-toggle"
+                    type="button"
+                    title="More save options"
+                    aria-label="More save options"
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                  >
+                    <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
+                      <path d="M2.5 4.25 6 7.75l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </button>
+                </div>
                 <button
-                  id="btn-open-new-window"
-                  class="fluent-btn subtle-btn compact-btn"
+                  id="btn-doc-close"
+                  class="fluent-btn icon-only-btn doc-close-btn"
                   type="button"
-                  title="Open this document in a new window"
+                  title="Close file (Ctrl+W)"
+                  aria-label="Close file"
                 >
-                  Pop Out
-                </button>
-                <button
-                  id="btn-home"
-                  class="fluent-btn subtle-btn compact-btn"
-                  type="button"
-                  title="Close active tab (Ctrl+W)"
-                >
-                  Close
+                  <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+                    <path d="M1.25 1.25 8.75 8.75M8.75 1.25 1.25 8.75" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+                  </svg>
                 </button>
               </div>
             </div>
@@ -368,6 +437,20 @@
                   <span class="editor-hints">Tab: 2 spaces · Ctrl+S: Save · Ctrl+W: Close Tab</span>
                 </div>
               </section>
+
+              <!-- Draggable Split View Divider -->
+              <div
+                id="split-resizer"
+                class="split-resizer hidden"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize editor and preview panes"
+                aria-valuemin="20"
+                aria-valuemax="80"
+                aria-valuenow="50"
+                tabindex="0"
+                title="Drag to resize panes (double-click to reset)"
+              ></div>
 
               <!-- Rendered Markdown Preview Pane -->
               <section id="preview-pane" class="preview-pane" aria-label="Markdown preview">
@@ -402,43 +485,71 @@
             </button>
           </div>
 
-          <div class="settings-body">
+          <div id="settings-body" class="settings-body">
             <!-- Appearance -->
             <div class="settings-group">
               <h3 class="settings-group-title">Appearance</h3>
-              <label class="setting-toggle-row" for="setting-oled-dark">
-                <div class="setting-label-col">
+              <div class="setting-toggle-row">
+                <label class="setting-label-col" for="setting-oled-dark">
                   <span class="setting-label">OLED Dark Mode</span>
                   <span class="setting-desc">
                     Use pure <code>#000000</code> true-black surfaces in Dark and System-Dark themes.
                   </span>
+                </label>
+                <div class="setting-toggle-controls">
+                  <button
+                    type="button"
+                    class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                    data-reset-setting="oledDark"
+                    title="Revert OLED Dark Mode to default"
+                    aria-label="Revert OLED Dark Mode to default"
+                  >
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3.5 6.5H1.5V2.5" />
+                      <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                    </svg>
+                  </button>
+                  <label class="fluent-switch">
+                    <input id="setting-oled-dark" type="checkbox" />
+                    <span class="fluent-switch-track"></span>
+                  </label>
                 </div>
-                <span class="fluent-switch">
-                  <input id="setting-oled-dark" type="checkbox" />
-                  <span class="fluent-switch-track"></span>
-                </span>
-              </label>
+              </div>
 
               <div class="setting-field">
                 <div class="setting-slider-header">
                   <span class="setting-label">Accent Colour</span>
-                  <div class="segmented-control" role="group" aria-label="Accent colour source">
+                  <div class="setting-header-right">
                     <button
                       type="button"
-                      class="seg-text-btn"
-                      data-accent-mode="system"
-                      aria-pressed="true"
+                      class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                      data-reset-setting="accent"
+                      title="Revert Accent Colour to default"
+                      aria-label="Revert Accent Colour to default"
                     >
-                      System
+                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3.5 6.5H1.5V2.5" />
+                        <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                      </svg>
                     </button>
-                    <button
-                      type="button"
-                      class="seg-text-btn"
-                      data-accent-mode="custom"
-                      aria-pressed="false"
-                    >
-                      Custom
-                    </button>
+                    <div class="segmented-control" role="group" aria-label="Accent colour source">
+                      <button
+                        type="button"
+                        class="seg-text-btn"
+                        data-accent-mode="system"
+                        aria-pressed="true"
+                      >
+                        System
+                      </button>
+                      <button
+                        type="button"
+                        class="seg-text-btn"
+                        data-accent-mode="custom"
+                        aria-pressed="false"
+                      >
+                        Custom
+                      </button>
+                    </div>
                   </div>
                 </div>
                 <div class="system-accent-row">
@@ -467,6 +578,55 @@
                   </div>
                 </div>
               </div>
+
+              <div class="setting-field">
+                <div class="setting-slider-header">
+                  <label class="setting-label" for="setting-ui-scale">Interface Scaling</label>
+                  <div class="setting-header-right">
+                    <button
+                      type="button"
+                      class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                      data-reset-setting="uiScale"
+                      title="Revert Interface Scaling to default"
+                      aria-label="Revert Interface Scaling to default"
+                    >
+                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3.5 6.5H1.5V2.5" />
+                        <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                      </svg>
+                    </button>
+                    <span id="setting-ui-scale-value" class="setting-value-badge">100%</span>
+                  </div>
+                </div>
+                <div class="width-presets" role="group" aria-label="Interface scaling presets">
+                  <button type="button" class="preset-pill-btn" data-ui-scale-preset="75" aria-pressed="false">
+                    75%
+                  </button>
+                  <button type="button" class="preset-pill-btn" data-ui-scale-preset="100" aria-pressed="true">
+                    100%
+                  </button>
+                  <button type="button" class="preset-pill-btn" data-ui-scale-preset="125" aria-pressed="false">
+                    125%
+                  </button>
+                  <button type="button" class="preset-pill-btn" data-ui-scale-preset="150" aria-pressed="false">
+                    150%
+                  </button>
+                </div>
+                <input
+                  id="setting-ui-scale"
+                  class="fluent-range"
+                  type="range"
+                  min="50"
+                  max="200"
+                  step="5"
+                  value="100"
+                />
+                <span class="setting-desc">
+                  Shortcuts: <kbd class="setting-kbd">Ctrl</kbd>+<kbd class="setting-kbd">+</kbd> zoom in,
+                  <kbd class="setting-kbd">Ctrl</kbd>+<kbd class="setting-kbd">-</kbd> zoom out,
+                  <kbd class="setting-kbd">Ctrl</kbd>+<kbd class="setting-kbd">0</kbd> reset.
+                </span>
+              </div>
             </div>
 
             <!-- Reading Layout -->
@@ -475,7 +635,21 @@
               <div class="setting-field">
                 <div class="setting-slider-header">
                   <label class="setting-label" for="setting-reader-width">Maximum Reader Width</label>
-                  <span id="setting-reader-width-value" class="setting-value-badge">820px</span>
+                  <div class="setting-header-right">
+                    <button
+                      type="button"
+                      class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                      data-reset-setting="readerWidth"
+                      title="Revert Maximum Reader Width to default"
+                      aria-label="Revert Maximum Reader Width to default"
+                    >
+                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3.5 6.5H1.5V2.5" />
+                        <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                      </svg>
+                    </button>
+                    <span id="setting-reader-width-value" class="setting-value-badge">820px</span>
+                  </div>
                 </div>
                 <div class="width-presets" role="group" aria-label="Maximum reader width presets">
                   <button type="button" class="preset-pill-btn" data-width-preset="narrow" aria-pressed="false">
@@ -502,18 +676,130 @@
                 />
               </div>
 
-              <label class="setting-toggle-row" for="setting-smooth-scroll">
-                <div class="setting-label-col">
+              <div class="setting-field">
+                <div class="setting-slider-header">
+                  <label class="setting-label" for="setting-split-width">Maximum Split View Width</label>
+                  <div class="setting-header-right">
+                    <button
+                      type="button"
+                      class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                      data-reset-setting="splitWidth"
+                      title="Revert Maximum Split View Width to default"
+                      aria-label="Revert Maximum Split View Width to default"
+                    >
+                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3.5 6.5H1.5V2.5" />
+                        <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                      </svg>
+                    </button>
+                    <span id="setting-split-width-value" class="setting-value-badge">1440px</span>
+                  </div>
+                </div>
+                <div class="width-presets" role="group" aria-label="Maximum Split View width presets">
+                  <button type="button" class="preset-pill-btn" data-split-width-preset="compact" aria-pressed="false">
+                    Compact
+                  </button>
+                  <button type="button" class="preset-pill-btn" data-split-width-preset="standard" aria-pressed="true">
+                    Standard
+                  </button>
+                  <button type="button" class="preset-pill-btn" data-split-width-preset="wide" aria-pressed="false">
+                    Wide
+                  </button>
+                  <button type="button" class="preset-pill-btn" data-split-width-preset="full" aria-pressed="false">
+                    Full
+                  </button>
+                </div>
+                <input
+                  id="setting-split-width"
+                  class="fluent-range"
+                  type="range"
+                  min="900"
+                  max="2400"
+                  step="40"
+                  value="1440"
+                />
+              </div>
+
+              <div class="setting-toggle-row">
+                <label class="setting-label-col" for="setting-smooth-scroll">
                   <span class="setting-label">Smooth Scrolling</span>
                   <span class="setting-desc">
                     Smoothly glide when scrolling with a mouse wheel or jumping to headings.
                   </span>
+                </label>
+                <div class="setting-toggle-controls">
+                  <button
+                    type="button"
+                    class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                    data-reset-setting="smoothScrolling"
+                    title="Revert Smooth Scrolling to default"
+                    aria-label="Revert Smooth Scrolling to default"
+                  >
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3.5 6.5H1.5V2.5" />
+                      <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                    </svg>
+                  </button>
+                  <label class="fluent-switch">
+                    <input id="setting-smooth-scroll" type="checkbox" checked />
+                    <span class="fluent-switch-track"></span>
+                  </label>
                 </div>
-                <span class="fluent-switch">
-                  <input id="setting-smooth-scroll" type="checkbox" checked />
-                  <span class="fluent-switch-track"></span>
-                </span>
-              </label>
+              </div>
+
+              <div class="setting-toggle-row">
+                <label class="setting-label-col" for="setting-split-sync-scroll">
+                  <span class="setting-label">Sync Scrolling in Split View</span>
+                  <span class="setting-desc">
+                    Keep the Markdown editor and live preview aligned while scrolling in Split mode.
+                  </span>
+                </label>
+                <div class="setting-toggle-controls">
+                  <button
+                    type="button"
+                    class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                    data-reset-setting="splitSyncScroll"
+                    title="Revert Sync Scrolling to default"
+                    aria-label="Revert Sync Scrolling to default"
+                  >
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3.5 6.5H1.5V2.5" />
+                      <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                    </svg>
+                  </button>
+                  <label class="fluent-switch">
+                    <input id="setting-split-sync-scroll" type="checkbox" checked />
+                    <span class="fluent-switch-track"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="setting-toggle-row">
+                <label class="setting-label-col" for="setting-always-show-tabbar">
+                  <span class="setting-label">Always Show Tab Bar</span>
+                  <span class="setting-desc">
+                    Keep the tab bar visible even when fewer than two tabs are open.
+                  </span>
+                </label>
+                <div class="setting-toggle-controls">
+                  <button
+                    type="button"
+                    class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                    data-reset-setting="alwaysShowTabBar"
+                    title="Revert Always Show Tab Bar to default"
+                    aria-label="Revert Always Show Tab Bar to default"
+                  >
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3.5 6.5H1.5V2.5" />
+                      <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                    </svg>
+                  </button>
+                  <label class="fluent-switch">
+                    <input id="setting-always-show-tabbar" type="checkbox" />
+                    <span class="fluent-switch-track"></span>
+                  </label>
+                </div>
+              </div>
             </div>
 
             <!-- Typography -->
@@ -521,7 +807,21 @@
               <h3 class="settings-group-title">Typography</h3>
 
               <div class="setting-field">
-                <label class="setting-label" for="setting-reading-font">Reading Font</label>
+                <div class="setting-slider-header">
+                  <label class="setting-label" for="setting-reading-font">Reading Font</label>
+                  <button
+                    type="button"
+                    class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                    data-reset-setting="readingFont"
+                    title="Revert Reading Font to default"
+                    aria-label="Revert Reading Font to default"
+                  >
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3.5 6.5H1.5V2.5" />
+                      <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                    </svg>
+                  </button>
+                </div>
                 <select id="setting-reading-font" class="fluent-select">
                   <option value="segoe">Segoe UI Variable (Default)</option>
                   <option value="inter">Inter / Modern Sans</option>
@@ -546,7 +846,21 @@
               <div class="setting-field">
                 <div class="setting-slider-header">
                   <label class="setting-label" for="setting-font-size">Reading Font Size</label>
-                  <span id="setting-font-size-value" class="setting-value-badge">15.5px</span>
+                  <div class="setting-header-right">
+                    <button
+                      type="button"
+                      class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                      data-reset-setting="readingFontSize"
+                      title="Revert Reading Font Size to default"
+                      aria-label="Revert Reading Font Size to default"
+                    >
+                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3.5 6.5H1.5V2.5" />
+                        <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                      </svg>
+                    </button>
+                    <span id="setting-font-size-value" class="setting-value-badge">15.5px</span>
+                  </div>
                 </div>
                 <input
                   id="setting-font-size"
@@ -560,7 +874,21 @@
               </div>
 
               <div class="setting-field">
-                <label class="setting-label" for="setting-mono-font">Monospace Font (Code &amp; Editor)</label>
+                <div class="setting-slider-header">
+                  <label class="setting-label" for="setting-mono-font">Monospace Font (Code &amp; Editor)</label>
+                  <button
+                    type="button"
+                    class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                    data-reset-setting="monoFont"
+                    title="Revert Monospace Font to default"
+                    aria-label="Revert Monospace Font to default"
+                  >
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3.5 6.5H1.5V2.5" />
+                      <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                    </svg>
+                  </button>
+                </div>
                 <select id="setting-mono-font" class="fluent-select">
                   <option value="cascadia">Cascadia Code (Default)</option>
                   <option value="consolas">Consolas</option>
@@ -580,6 +908,37 @@
                 <p id="mono-font-preview" class="font-preview-sample font-preview-mono">
                   fn render(md: &amp;str) -&gt; String { /* 0O 1lI */ }
                 </p>
+              </div>
+            </div>
+
+            <!-- Welcome Screen -->
+            <div class="settings-group">
+              <h3 class="settings-group-title">Welcome Screen</h3>
+              <div class="setting-toggle-row">
+                <label class="setting-label-col" for="setting-welcome-sample">
+                  <span class="setting-label">Show "View Sample" Button</span>
+                  <span class="setting-desc">
+                    Display the View Sample button on the welcome screen.
+                  </span>
+                </label>
+                <div class="setting-toggle-controls">
+                  <button
+                    type="button"
+                    class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                    data-reset-setting="showWelcomeSampleButton"
+                    title="Revert Show &quot;View Sample&quot; Button to default"
+                    aria-label="Revert Show View Sample Button to default"
+                  >
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3.5 6.5H1.5V2.5" />
+                      <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                    </svg>
+                  </button>
+                  <label class="fluent-switch">
+                    <input id="setting-welcome-sample" type="checkbox" checked />
+                    <span class="fluent-switch-track"></span>
+                  </label>
+                </div>
               </div>
             </div>
 
@@ -667,6 +1026,104 @@
           <p class="drop-hint">Supports .md, .markdown, .mdown, and .mkd — opens multiple files in tabs</p>
         </div>
       </div>
+
+      <!-- Split View Width Popover -->
+      <div
+        id="split-width-popover"
+        class="split-width-popover hidden"
+        role="dialog"
+        aria-label="Split View width"
+      >
+        <div class="setting-slider-header">
+          <span class="setting-label">Split View Width</span>
+          <div class="setting-header-right">
+            <button
+              type="button"
+              class="fluent-btn icon-only-btn setting-reset-btn hidden"
+              data-reset-setting="splitWidth"
+              title="Revert Split View Width to default"
+              aria-label="Revert Split View Width to default"
+            >
+              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3.5 6.5H1.5V2.5" />
+                <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+              </svg>
+            </button>
+            <span id="split-width-popover-value" class="setting-value-badge">1440px</span>
+          </div>
+        </div>
+        <div class="width-presets" role="group" aria-label="Split View width presets">
+          <button type="button" class="preset-pill-btn" data-split-width-preset="compact" aria-pressed="false">
+            Compact
+          </button>
+          <button type="button" class="preset-pill-btn" data-split-width-preset="standard" aria-pressed="true">
+            Standard
+          </button>
+          <button type="button" class="preset-pill-btn" data-split-width-preset="wide" aria-pressed="false">
+            Wide
+          </button>
+          <button type="button" class="preset-pill-btn" data-split-width-preset="full" aria-pressed="false">
+            Full
+          </button>
+        </div>
+        <input
+          id="split-width-popover-range"
+          class="fluent-range"
+          type="range"
+          min="900"
+          max="2400"
+          step="40"
+          value="1440"
+          aria-label="Custom Split View width"
+        />
+      </div>
+
+      <!-- Open Recent Files Dropdown Menu -->
+      <div
+        id="recent-files-menu"
+        class="tab-context-menu recent-files-menu hidden"
+        role="menu"
+        aria-label="Recent files"
+      ></div>
+
+      <!-- Save Split-Button Dropdown Menu -->
+      <div
+        id="save-split-menu"
+        class="tab-context-menu save-split-menu hidden"
+        role="menu"
+        aria-label="Save options"
+      >
+        <button
+          id="btn-save-menu-save"
+          type="button"
+          class="tab-context-item"
+          role="menuitem"
+        >
+          <span class="tab-context-item-main">
+            <span class="tab-context-item-label">Save</span>
+          </span>
+          <span class="tab-context-shortcut">Ctrl+S</span>
+        </button>
+        <button
+          id="btn-save-as"
+          type="button"
+          class="tab-context-item"
+          role="menuitem"
+        >
+          <span class="tab-context-item-main">
+            <span class="tab-context-item-label">Save As</span>
+          </span>
+          <span class="tab-context-shortcut">Ctrl+Shift+S</span>
+        </button>
+      </div>
+
+      <!-- Custom Fluent Tab Context Menu -->
+      <div
+        id="tab-context-menu"
+        class="tab-context-menu hidden"
+        role="menu"
+        aria-label="Tab actions"
+      ></div>
 
       <!-- Non-intrusive Toast Notification -->
       <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>

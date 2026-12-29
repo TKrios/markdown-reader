@@ -1,17 +1,23 @@
-import "katex/dist/katex.min.css";
 import "./styles/fluent.css";
 import "./styles/markdown.css";
 
 import {
+  closeCurrentWindow,
+  closeWindow,
   createNewWindow,
+  detachTabToWindow,
   focusWindow,
   getCurrentWindowLabel,
   getInitialFile,
   getPlatformInfo,
   isTauriRuntime,
   listOpenWindows,
+  moveTabToWindow,
   onNativeFileDrop,
+  onReceiveMovedTab,
+  onSettingsChanged,
   onSingleInstanceOpenFile,
+  onWindowFocusChanged,
   onWindowsChanged,
   openMarkdownFile,
   pickMarkdownFilePaths,
@@ -19,58 +25,99 @@ import {
   renderMarkdownPreview,
   renderMarkdownSource,
   saveMarkdownFile,
+  takeDetachedTab,
   updateWindowSummary,
   wireWindowCloseGuard,
   wireWindowControls,
+  type DetachedTabPayload,
   type OpenWindowInfo,
   type RenderedDocument,
 } from "./ts/bridge";
 import { UnsavedChangesDialog } from "./ts/confirmDialog";
+import { copyTextToClipboard, wireMiddleClickClose } from "./ts/domUtils";
 import { EditorController, type ViewMode } from "./ts/editor";
 import { hydrateDocument, renderMermaidDiagrams } from "./ts/hydrator";
+import {
+  clearRecentFiles,
+  extractParentDir,
+  getRecentFiles,
+  recordRecentFile,
+  removeRecentFile,
+} from "./ts/recentFiles";
 import { SAMPLE_FILE_NAME, SAMPLE_MARKDOWN } from "./ts/sample";
+import {
+  SplitScrollSyncController,
+  type DocumentScrollPosition,
+} from "./ts/scrollSync";
 import { SettingsController } from "./ts/settings";
 import { SmoothScrollController } from "./ts/smoothScroll";
-import { TabBarController, type DocumentTab } from "./ts/tabs";
+import {
+  TabBarController,
+  type DocumentTab,
+  type TabContextMenuCoords,
+  type TabDetachCoords,
+} from "./ts/tabs";
 import { ThemeController } from "./ts/theme";
 
 const MARKDOWN_EXT_RE = /\.(md|markdown|mdown|mkd|mkdn|mdx|txt)$/i;
 
+const appShellEl = document.getElementById("app") as HTMLElement;
 const titlebarEl = document.getElementById("titlebar") as HTMLElement;
+const titlebarLeftEl = document.getElementById("titlebar-left") as HTMLElement;
+const docHeaderBarEl = document.getElementById("doc-header-bar") as HTMLElement;
 const docFilenameEl = document.getElementById("doc-filename") as HTMLElement;
 const dirtyDotEl = document.getElementById("dirty-dot") as HTMLElement;
 const docMetaEl = document.getElementById("doc-meta") as HTMLElement;
 const docPathEl = document.getElementById("doc-path") as HTMLElement;
+const copyPathBtn = document.getElementById("btn-copy-path") as HTMLButtonElement;
+const copyPathIconEl = copyPathBtn.querySelector(".icon-copy") as SVGElement;
+const copiedPathIconEl = copyPathBtn.querySelector(".icon-copied") as SVGElement;
 const viewportEl = document.getElementById("viewport") as HTMLElement;
 const welcomeScreenEl = document.getElementById("welcome-screen") as HTMLElement;
 const documentShellEl = document.getElementById("document-shell") as HTMLElement;
 const workspaceGridEl = document.getElementById("workspace-grid") as HTMLElement;
 const editorPaneEl = document.getElementById("editor-pane") as HTMLElement;
+const splitResizerEl = document.getElementById("split-resizer") as HTMLElement;
 const previewPaneEl = document.getElementById("preview-pane") as HTMLElement;
 const editorTextareaEl = document.getElementById("markdown-editor") as HTMLTextAreaElement;
 const editorCursorStatusEl = document.getElementById("editor-cursor-status") as HTMLElement;
 const markdownBodyEl = document.getElementById("markdown-body") as HTMLElement;
+const settingsBodyEl = document.getElementById("settings-body") as HTMLElement;
+const tabContextMenuEl = document.getElementById("tab-context-menu") as HTMLElement;
 const dropOverlayEl = document.getElementById("drop-overlay") as HTMLElement;
 const toastEl = document.getElementById("toast") as HTMLElement;
 
 const modeSwitcherEl = document.getElementById("mode-switcher") as HTMLElement;
 const modeButtons = document.querySelectorAll<HTMLButtonElement>(".seg-text-btn[data-view-mode]");
 
+const openSplitBtnEl = document.getElementById("open-split-btn") as HTMLElement;
 const openBtn = document.getElementById("btn-open") as HTMLButtonElement;
-const titlebarWelcomeActionsEl = document.getElementById("titlebar-welcome-actions") as HTMLElement;
+const openMenuBtn = document.getElementById("btn-open-menu") as HTMLButtonElement;
+const recentFilesMenuEl = document.getElementById("recent-files-menu") as HTMLElement;
+const titlebarTabActionsEl = document.getElementById("titlebar-tab-actions") as HTMLElement;
 const titlebarNewTabBtn = document.getElementById("btn-titlebar-new-tab") as HTMLButtonElement;
+const titlebarWindowSlotEl = document.getElementById("titlebar-window-slot") as HTMLElement;
+const tabbarRightControlsEl = document.getElementById("tabbar-right-controls") as HTMLElement;
 const titlebarNewWinBtn = document.getElementById("btn-titlebar-new-window") as HTMLButtonElement;
 const windowSwitcherWrapEl = document.getElementById("window-switcher-wrap") as HTMLElement;
+const windowSplitBtnEl = document.getElementById("window-split-btn") as HTMLElement;
 const windowSwitcherBtn = document.getElementById("btn-window-switcher") as HTMLButtonElement;
 const windowSwitcherCountEl = document.getElementById("window-switcher-count") as HTMLElement;
 const windowSwitcherMenuEl = document.getElementById("window-switcher-menu") as HTMLElement;
 const welcomeOpenBtn = document.getElementById("btn-welcome-open") as HTMLButtonElement;
 const welcomeNewBtn = document.getElementById("btn-welcome-new") as HTMLButtonElement;
 const welcomeSampleBtn = document.getElementById("btn-welcome-sample") as HTMLButtonElement;
+const splitWidthBtn = document.getElementById("btn-split-width") as HTMLButtonElement;
+const splitWidthBtnLabelEl = document.getElementById("split-width-btn-label") as HTMLElement;
+const splitWidthPopoverEl = document.getElementById("split-width-popover") as HTMLElement;
+const syncScrollBtn = document.getElementById("btn-sync-scroll") as HTMLButtonElement;
+const saveSplitBtnEl = document.getElementById("save-split-btn") as HTMLElement;
 const saveBtn = document.getElementById("btn-save") as HTMLButtonElement;
+const saveMenuBtn = document.getElementById("btn-save-menu") as HTMLButtonElement;
+const saveSplitMenuEl = document.getElementById("save-split-menu") as HTMLElement;
+const saveMenuSaveBtn = document.getElementById("btn-save-menu-save") as HTMLButtonElement;
 const saveAsBtn = document.getElementById("btn-save-as") as HTMLButtonElement;
-const popOutBtn = document.getElementById("btn-open-new-window") as HTMLButtonElement;
-const closeTabBtn = document.getElementById("btn-home") as HTMLButtonElement;
+const docCloseBtn = document.getElementById("btn-doc-close") as HTMLButtonElement;
 
 const winMinBtn = document.getElementById("win-min") as HTMLButtonElement;
 const winMaxBtn = document.getElementById("win-max") as HTMLButtonElement;
@@ -81,15 +128,48 @@ const iconRestore = document.getElementById("icon-restore") as unknown as SVGEle
 const themeButtons = document.querySelectorAll<HTMLButtonElement>(".theme-btn");
 
 let toastTimer: number | null = null;
+let copyPathResetTimer: number | null = null;
 let liveRenderSeq = 0;
 let untitledCounter = 1;
 let openWindowsList: OpenWindowInfo[] = [];
+let pendingModeScrollPos: DocumentScrollPosition | null = null;
+let pendingPreviewScrollRestore: {
+  tabId: string;
+  container: HTMLElement;
+  pos: DocumentScrollPosition;
+} | null = null;
 
 const smoothScroll = new SmoothScrollController([
   viewportEl,
   previewPaneEl,
   editorTextareaEl,
+  settingsBodyEl,
 ]);
+
+const scrollSync = new SplitScrollSyncController({
+  editor: editorTextareaEl,
+  preview: previewPaneEl,
+  markdownBody: markdownBodyEl,
+  smoothScroll,
+});
+
+function syncTabBarChrome(visible: boolean): void {
+  titlebarTabActionsEl.classList.toggle("hidden", visible);
+  appShellEl.classList.toggle("has-tabbar", visible);
+
+  const targetSlot = visible ? tabbarRightControlsEl : titlebarWindowSlotEl;
+  if (windowSwitcherWrapEl.parentElement !== targetSlot) {
+    closeWindowSwitcherMenu();
+    targetSlot.appendChild(windowSwitcherWrapEl);
+  }
+}
+
+function updateSyncScrollButtonUi(enabled: boolean): void {
+  syncScrollBtn.setAttribute("aria-pressed", String(enabled));
+  syncScrollBtn.title = enabled
+    ? "Synchronized scrolling is ON (click to disable)"
+    : "Synchronized scrolling is OFF (click to enable)";
+}
 
 const unsavedDialog = new UnsavedChangesDialog({
   backdrop: document.getElementById("confirm-backdrop") as HTMLElement,
@@ -114,6 +194,17 @@ function showToast(message: string, isError = false): void {
   }, 4200);
 }
 
+let lastMermaidSettingsSig = "";
+
+function getMermaidSettingsSig(): string {
+  const root = document.documentElement;
+  const computed = getComputedStyle(root);
+  const accent = computed.getPropertyValue("--accent").trim();
+  const font = computed.getPropertyValue("--font-reading").trim();
+  const isOled = root.classList.contains("oled-dark") ? "1" : "0";
+  return `${isOled}|${accent}|${font}`;
+}
+
 const settingsController = new SettingsController(
   {
     openBtn: document.getElementById("btn-settings") as HTMLButtonElement,
@@ -130,10 +221,26 @@ const settingsController = new SettingsController(
     accentSwatchesContainer: document.getElementById("accent-swatches") as HTMLElement,
     accentColorPicker: document.getElementById("setting-accent-picker") as HTMLInputElement,
     accentHexInput: document.getElementById("setting-accent-hex") as HTMLInputElement,
+    uiScalePresetButtons: document.querySelectorAll<HTMLButtonElement>("[data-ui-scale-preset]"),
+    uiScaleRange: document.getElementById("setting-ui-scale") as HTMLInputElement,
+    uiScaleValue: document.getElementById("setting-ui-scale-value") as HTMLElement,
     widthPresetButtons: document.querySelectorAll<HTMLButtonElement>("[data-width-preset]"),
     widthRange: document.getElementById("setting-reader-width") as HTMLInputElement,
     widthValue: document.getElementById("setting-reader-width-value") as HTMLElement,
+    splitWidthPresetButtons: document.querySelectorAll<HTMLButtonElement>("[data-split-width-preset]"),
+    splitWidthRanges: [
+      document.getElementById("setting-split-width") as HTMLInputElement,
+      document.getElementById("split-width-popover-range") as HTMLInputElement,
+    ],
+    splitWidthValues: [
+      document.getElementById("setting-split-width-value") as HTMLElement,
+      document.getElementById("split-width-popover-value") as HTMLElement,
+      splitWidthBtnLabelEl,
+    ],
     smoothScrollToggle: document.getElementById("setting-smooth-scroll") as HTMLInputElement,
+    splitSyncScrollToggle: document.getElementById("setting-split-sync-scroll") as HTMLInputElement,
+    alwaysShowTabBarToggle: document.getElementById("setting-always-show-tabbar") as HTMLInputElement,
+    welcomeSampleToggle: document.getElementById("setting-welcome-sample") as HTMLInputElement,
     readingSelect: document.getElementById("setting-reading-font") as HTMLSelectElement,
     readingCustomRow: document.getElementById("reading-font-custom-row") as HTMLElement,
     readingCustomInput: document.getElementById("setting-reading-font-custom") as HTMLInputElement,
@@ -148,15 +255,42 @@ const settingsController = new SettingsController(
     assocDetailText: document.getElementById("assoc-detail-text") as HTMLElement,
     assocRegisterBtn: document.getElementById("btn-assoc-register") as HTMLButtonElement,
     assocOpenDefaultsBtn: document.getElementById("btn-assoc-defaults") as HTMLButtonElement,
+    resetSettingButtons: document.querySelectorAll<HTMLButtonElement>("[data-reset-setting]"),
   },
   (settings) => {
     smoothScroll.setEnabled(settings.smoothScrolling);
-    void renderMermaidDiagrams(markdownBodyEl, themeController.effectiveTheme);
+    scrollSync.setEnabled(settings.splitSyncScroll);
+    scrollSync.invalidateAll();
+    updateSyncScrollButtonUi(settings.splitSyncScroll);
+    welcomeSampleBtn.classList.toggle("hidden", !settings.showWelcomeSampleButton);
+    tabBar.setAlwaysShowBar(settings.alwaysShowTabBar);
+    tabBar.updateScrollOverflow();
+
+    const nextMermaidSig = getMermaidSettingsSig();
+    if (nextMermaidSig !== lastMermaidSettingsSig) {
+      lastMermaidSettingsSig = nextMermaidSig;
+      void renderMermaidDiagrams(markdownBodyEl, themeController.effectiveTheme);
+    }
   },
-  (msg, isError) => showToast(msg, Boolean(isError))
+  (msg, isError) => showToast(msg, Boolean(isError)),
+  () =>
+    unsavedDialog.confirm({
+      title: "Reset settings to defaults?",
+      message:
+        "All appearance, layout, and typography settings will be restored to their default values.",
+      confirmLabel: "Reset",
+      cancelLabel: "Cancel",
+    })
 );
 
 smoothScroll.setEnabled(settingsController.current.smoothScrolling);
+scrollSync.setEnabled(settingsController.current.splitSyncScroll);
+lastMermaidSettingsSig = getMermaidSettingsSig();
+updateSyncScrollButtonUi(settingsController.current.splitSyncScroll);
+welcomeSampleBtn.classList.toggle(
+  "hidden",
+  !settingsController.current.showWelcomeSampleButton
+);
 
 const themeController = new ThemeController(themeButtons, (effectiveTheme) => {
   settingsController.setEffectiveTheme(effectiveTheme);
@@ -168,7 +302,8 @@ const tabBar = new TabBarController(
     bar: document.getElementById("tabbar") as HTMLElement,
     list: document.getElementById("tab-list") as HTMLElement,
     newTabBtn: document.getElementById("btn-new-tab") as HTMLButtonElement,
-    newWindowBtn: document.getElementById("btn-tabbar-new-window") as HTMLButtonElement,
+    scrollLeftBtn: document.getElementById("btn-tab-scroll-left") as HTMLButtonElement,
+    scrollRightBtn: document.getElementById("btn-tab-scroll-right") as HTMLButtonElement,
   },
   {
     onSelectTab: (tab) => {
@@ -180,9 +315,22 @@ const tabBar = new TabBarController(
     onNewTab: () => {
       void createNewDocumentTab();
     },
-    onNewWindow: () => {
-      void openFreshWindow();
+    onDetachTab: (tab, coords) => {
+      void detachTabIntoNewWindow(tab, coords);
     },
+    onTabContextMenu: (tab, coords) => {
+      void openTabContextMenu(tab, coords);
+    },
+    onTabBarVisibilityChange: (visible) => {
+      if (!visible) {
+        closeTabContextMenu();
+      }
+      syncTabBarChrome(visible);
+    },
+  },
+  {
+    canDetach: isTauriRuntime(),
+    alwaysShowBar: settingsController.current.alwaysShowTabBar,
   }
 );
 
@@ -193,6 +341,7 @@ const editorController = new EditorController(
     documentShell: documentShellEl,
     workspaceGrid: workspaceGridEl,
     editorPane: editorPaneEl,
+    splitResizer: splitResizerEl,
     previewPane: previewPaneEl,
     textarea: editorTextareaEl,
     cursorStatus: editorCursorStatusEl,
@@ -204,15 +353,69 @@ const editorController = new EditorController(
       const active = tabBar.activeTab;
       if (active) {
         active.rawMarkdown = content;
-        tabBar.render();
       }
+      scrollSync.invalidateEditor();
       void updateLivePreview(content);
     },
-    onModeChanged: (mode) => {
+    onBeforeModeChange: (currentMode, nextMode) => {
+      smoothScroll.cancelAll();
+      pendingPreviewScrollRestore = null;
+      if (currentMode === "read") {
+        pendingModeScrollPos = scrollSync.getLineAtPreviewScroll(viewportEl);
+      } else if (currentMode === "split") {
+        pendingModeScrollPos =
+          nextMode === "edit"
+            ? scrollSync.getLineAtEditorScroll()
+            : scrollSync.getLineAtPreviewScroll(previewPaneEl);
+      } else {
+        pendingModeScrollPos = scrollSync.getLineAtEditorScroll();
+      }
+    },
+    onModeChanged: (mode, previousMode, isUserSwitch) => {
       const active = tabBar.activeTab;
       if (active) {
         active.viewMode = mode;
       }
+
+      const isSplit = mode === "split";
+      splitWidthBtn.classList.toggle("hidden", !isSplit);
+      if (!isSplit) {
+        closeSplitWidthPopover();
+      }
+      syncScrollBtn.classList.toggle("hidden", !isSplit);
+      scrollSync.setActive(isSplit);
+
+      const capturedPos = pendingModeScrollPos;
+      pendingModeScrollPos = null;
+
+      if (isUserSwitch && previousMode !== mode && capturedPos) {
+        scrollSync.suppressFor(160);
+        if (mode === "read") {
+          scrollSync.scrollPreviewToLine(viewportEl, capturedPos);
+          if (previousMode === "edit" && active) {
+            pendingPreviewScrollRestore = {
+              tabId: active.id,
+              container: viewportEl,
+              pos: capturedPos,
+            };
+          }
+        } else if (mode === "split") {
+          viewportEl.scrollTop = 0;
+          scrollSync.scrollEditorToLine(capturedPos);
+          scrollSync.scrollPreviewToLine(previewPaneEl, capturedPos);
+          if (previousMode === "edit" && active) {
+            pendingPreviewScrollRestore = {
+              tabId: active.id,
+              container: previewPaneEl,
+              pos: capturedPos,
+            };
+          }
+        } else if (mode === "edit") {
+          viewportEl.scrollTop = 0;
+          scrollSync.scrollEditorToLine(capturedPos);
+        }
+      }
+
       titlebarEl.classList.toggle("scrolled", viewportEl.scrollTop > 4);
     },
     onDirtyStateChanged: (isDirty) => {
@@ -262,6 +465,7 @@ async function hydrateRenderedHtml(
     },
     onError: (msg) => showToast(msg, true),
   });
+  scrollSync.invalidatePreview();
 }
 
 async function updateLivePreview(source: string): Promise<void> {
@@ -288,6 +492,17 @@ async function updateLivePreview(source: string): Promise<void> {
 
     updateWordMeta(rendered.wordCount, rendered.readingTimeMinutes);
     await hydrateRenderedHtml(rendered.html, baseId);
+
+    if (
+      pendingPreviewScrollRestore &&
+      pendingPreviewScrollRestore.tabId === targetTabId
+    ) {
+      const restore = pendingPreviewScrollRestore;
+      pendingPreviewScrollRestore = null;
+      scrollSync.suppressFor(140);
+      scrollSync.scrollPreviewToLine(restore.container, restore.pos);
+      titlebarEl.classList.toggle("scrolled", viewportEl.scrollTop > 4);
+    }
   } catch (err) {
     showToast(`Preview render failed: ${String(err)}`, true);
   }
@@ -296,28 +511,532 @@ async function updateLivePreview(source: string): Promise<void> {
 function closeWindowSwitcherMenu(): void {
   windowSwitcherMenuEl.classList.add("hidden");
   windowSwitcherBtn.setAttribute("aria-expanded", "false");
+  windowSplitBtnEl.classList.remove("is-open");
 }
 
-function renderWindowSwitcher(windows: OpenWindowInfo[]): void {
-  openWindowsList = windows;
-  const count = windows.length;
-  const showSwitcher = count > 1;
+function closeSplitWidthPopover(): void {
+  splitWidthPopoverEl.classList.add("hidden");
+  splitWidthBtn.setAttribute("aria-expanded", "false");
+}
 
-  windowSwitcherWrapEl.classList.toggle("hidden", !showSwitcher);
-  windowSwitcherCountEl.textContent = String(count);
-  windowSwitcherBtn.title = `Switch open windows (${count} open)`;
-  windowSwitcherBtn.setAttribute(
-    "aria-label",
-    `Switch open windows (${count} open)`
-  );
+function closeRecentFilesMenu(): void {
+  recentFilesMenuEl.classList.add("hidden");
+  openMenuBtn.setAttribute("aria-expanded", "false");
+  openSplitBtnEl.classList.remove("is-open");
+}
 
-  if (!showSwitcher) {
-    closeWindowSwitcherMenu();
-    windowSwitcherMenuEl.innerHTML = "";
+function renderRecentFilesMenu(): void {
+  const entries = getRecentFiles();
+  recentFilesMenuEl.innerHTML = "";
+
+  const header = document.createElement("div");
+  header.className = "tab-context-header";
+  header.textContent = "Recent Files";
+  recentFilesMenuEl.appendChild(header);
+
+  if (entries.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "recent-files-empty";
+    empty.textContent = "No recent files yet";
+    recentFilesMenuEl.appendChild(empty);
     return;
   }
 
+  const list = document.createElement("div");
+  list.className = "recent-files-list";
+
+  for (const entry of entries) {
+    const row = document.createElement("div");
+    row.className = "recent-file-row";
+    row.setAttribute("role", "none");
+
+    const selectBtn = document.createElement("button");
+    selectBtn.type = "button";
+    selectBtn.className = "recent-file-select";
+    selectBtn.setAttribute("role", "menuitem");
+    selectBtn.title = entry.filePath;
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "recent-file-name";
+    nameEl.textContent = entry.fileName;
+    selectBtn.appendChild(nameEl);
+
+    const parentDir = extractParentDir(entry.filePath);
+    if (parentDir) {
+      const dirEl = document.createElement("span");
+      dirEl.className = "recent-file-dir";
+      dirEl.textContent = parentDir;
+      selectBtn.appendChild(dirEl);
+    }
+
+    selectBtn.addEventListener("click", () => {
+      closeRecentFilesMenu();
+      void loadFilesFromPaths([entry.filePath]);
+    });
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "recent-file-remove";
+    removeBtn.title = `Remove ${entry.fileName} from recent files`;
+    removeBtn.setAttribute("aria-label", `Remove ${entry.fileName} from recent files`);
+    removeBtn.innerHTML =
+      '<svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M1.25 1.25 8.75 8.75M8.75 1.25 1.25 8.75" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>';
+    removeBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      removeRecentFile(entry.filePath);
+      renderRecentFilesMenu();
+    });
+
+    row.appendChild(selectBtn);
+    row.appendChild(removeBtn);
+    list.appendChild(row);
+  }
+
+  recentFilesMenuEl.appendChild(list);
+
+  const sep = document.createElement("div");
+  sep.className = "tab-context-separator";
+  sep.setAttribute("role", "separator");
+  recentFilesMenuEl.appendChild(sep);
+
+  const clearBtn = document.createElement("button");
+  clearBtn.type = "button";
+  clearBtn.className = "tab-context-item recent-files-clear";
+  clearBtn.setAttribute("role", "menuitem");
+  clearBtn.innerHTML =
+    '<span class="tab-context-item-main"><span class="tab-context-item-label">Clear Recent Files</span></span>';
+  clearBtn.addEventListener("click", () => {
+    clearRecentFiles();
+    renderRecentFilesMenu();
+  });
+  recentFilesMenuEl.appendChild(clearBtn);
+}
+
+function openRecentFilesMenu(): void {
+  closeWindowSwitcherMenu();
+  closeTabContextMenu();
+  closeSplitWidthPopover();
+  closeSaveSplitMenu();
+  renderRecentFilesMenu();
+
+  recentFilesMenuEl.classList.remove("hidden");
+  openMenuBtn.setAttribute("aria-expanded", "true");
+  openSplitBtnEl.classList.add("is-open");
+
+  const anchorRect = openSplitBtnEl.getBoundingClientRect();
+  const menuRect = recentFilesMenuEl.getBoundingClientRect();
+  const margin = 8;
+  const x = Math.max(
+    margin,
+    Math.min(anchorRect.left, window.innerWidth - menuRect.width - margin)
+  );
+  const y = Math.max(
+    margin,
+    Math.min(anchorRect.bottom + 6, window.innerHeight - menuRect.height - margin)
+  );
+  recentFilesMenuEl.style.left = `${x}px`;
+  recentFilesMenuEl.style.top = `${y}px`;
+}
+
+function closeSaveSplitMenu(): void {
+  saveSplitMenuEl.classList.add("hidden");
+  saveMenuBtn.setAttribute("aria-expanded", "false");
+  saveSplitBtnEl.classList.remove("is-open");
+}
+
+function openSaveSplitMenu(): void {
+  closeWindowSwitcherMenu();
+  closeTabContextMenu();
+  closeSplitWidthPopover();
+  closeRecentFilesMenu();
+  saveMenuSaveBtn.disabled = saveBtn.disabled;
+  saveSplitMenuEl.classList.remove("hidden");
+  saveMenuBtn.setAttribute("aria-expanded", "true");
+  saveSplitBtnEl.classList.add("is-open");
+
+  const anchorRect = saveSplitBtnEl.getBoundingClientRect();
+  const menuRect = saveSplitMenuEl.getBoundingClientRect();
+  const margin = 8;
+  const x = Math.max(
+    margin,
+    Math.min(anchorRect.right - menuRect.width, window.innerWidth - menuRect.width - margin)
+  );
+  const y = Math.max(
+    margin,
+    Math.min(anchorRect.bottom + 6, window.innerHeight - menuRect.height - margin)
+  );
+  saveSplitMenuEl.style.left = `${x}px`;
+  saveSplitMenuEl.style.top = `${y}px`;
+}
+
+function openSplitWidthPopover(): void {
+  closeWindowSwitcherMenu();
+  closeTabContextMenu();
+  closeSaveSplitMenu();
+  closeRecentFilesMenu();
+  splitWidthPopoverEl.classList.remove("hidden");
+  splitWidthBtn.setAttribute("aria-expanded", "true");
+
+  const btnRect = splitWidthBtn.getBoundingClientRect();
+  const popRect = splitWidthPopoverEl.getBoundingClientRect();
+  const margin = 8;
+  const x = Math.max(
+    margin,
+    Math.min(btnRect.right - popRect.width, window.innerWidth - popRect.width - margin)
+  );
+  const y = Math.max(
+    margin,
+    Math.min(btnRect.bottom + 6, window.innerHeight - popRect.height - margin)
+  );
+  splitWidthPopoverEl.style.left = `${x}px`;
+  splitWidthPopoverEl.style.top = `${y}px`;
+}
+
+function closeTabContextMenu(): void {
+  tabContextMenuEl.classList.add("hidden");
+  tabContextMenuEl.innerHTML = "";
+  tabContextMenuEl.setAttribute("aria-label", "Tab actions");
+}
+
+function buildDetachedTabPayload(tab: DocumentTab): DetachedTabPayload {
+  if (tab.id === tabBar.activeTab?.id) {
+    snapshotActiveTab();
+  }
+  return {
+    filePath: tab.filePath,
+    fileName: tab.fileName,
+    parentDir: tab.parentDir,
+    baseId: tab.baseId,
+    title: tab.title,
+    rawMarkdown: tab.rawMarkdown,
+    savedMarkdown: tab.savedMarkdown,
+    viewMode: tab.viewMode,
+    previewScrollTop: tab.previewScrollTop,
+    editorScrollTop: tab.editorScrollTop,
+    isSample: tab.isSample,
+  };
+}
+
+function createContextMenuItem(options: {
+  label: string;
+  meta?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}): HTMLButtonElement {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "tab-context-item";
+  btn.setAttribute("role", "menuitem");
+  if (options.disabled) {
+    btn.disabled = true;
+  }
+
+  const main = document.createElement("span");
+  main.className = "tab-context-item-main";
+
+  const labelEl = document.createElement("span");
+  labelEl.className = "tab-context-item-label";
+  labelEl.textContent = options.label;
+  main.appendChild(labelEl);
+  btn.appendChild(main);
+
+  if (options.meta) {
+    const metaEl = document.createElement("span");
+    metaEl.className = "tab-context-shortcut";
+    metaEl.textContent = options.meta;
+    btn.appendChild(metaEl);
+  }
+
+  // Keep text selection highlighted in reader pane while clicking Copy
+  btn.addEventListener("mousedown", (event) => {
+    event.preventDefault();
+  });
+
+  btn.addEventListener("click", () => {
+    if (btn.disabled) return;
+    closeTabContextMenu();
+    options.onClick();
+  });
+
+  return btn;
+}
+
+function positionContextMenu(clientX: number, clientY: number): void {
+  tabContextMenuEl.classList.remove("hidden");
+  const rect = tabContextMenuEl.getBoundingClientRect();
+  const margin = 8;
+  const x = Math.max(
+    margin,
+    Math.min(clientX, window.innerWidth - rect.width - margin)
+  );
+  const y = Math.max(
+    margin,
+    Math.min(clientY, window.innerHeight - rect.height - margin)
+  );
+  tabContextMenuEl.style.left = `${x}px`;
+  tabContextMenuEl.style.top = `${y}px`;
+}
+
+function openReaderContextMenu(event: MouseEvent): void {
+  closeWindowSwitcherMenu();
+  closeSaveSplitMenu();
+  closeRecentFilesMenu();
+
+  const target = event.target as HTMLElement | null;
+  const selection = window.getSelection();
+  let selectedText = "";
+  if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
+    const anchorInReader =
+      selection.anchorNode !== null && markdownBodyEl.contains(selection.anchorNode);
+    const focusInReader =
+      selection.focusNode !== null && markdownBodyEl.contains(selection.focusNode);
+    if (anchorInReader || focusInReader) {
+      selectedText = selection.toString();
+    }
+  }
+
+  const linkEl = target?.closest<HTMLAnchorElement>("a[href]") ?? null;
+  const linkHref = linkEl?.getAttribute("href")?.trim() ?? "";
+  const codeBlockEl = target?.closest<HTMLElement>("pre") ?? null;
+  const codeText = codeBlockEl?.querySelector("code")?.textContent ?? codeBlockEl?.textContent ?? "";
+
+  tabContextMenuEl.innerHTML = "";
+  tabContextMenuEl.setAttribute("aria-label", "Reader actions");
+
+  tabContextMenuEl.appendChild(
+    createContextMenuItem({
+      label: "Copy",
+      meta: "Ctrl+C",
+      disabled: selectedText.length === 0,
+      onClick: () => {
+        void copyTextToClipboard(selectedText).then((ok) => {
+          if (!ok) {
+            showToast("Could not copy selection to clipboard.", true);
+          }
+        });
+      },
+    })
+  );
+
+  if (linkHref.length > 0) {
+    tabContextMenuEl.appendChild(
+      createContextMenuItem({
+        label: "Copy Link",
+        onClick: () => {
+          void copyTextToClipboard(linkHref).then((ok) => {
+            showToast(
+              ok ? "Copied link to clipboard" : "Could not copy link.",
+              !ok
+            );
+          });
+        },
+      })
+    );
+  }
+
+  if (codeText.length > 0) {
+    tabContextMenuEl.appendChild(
+      createContextMenuItem({
+        label: "Copy Code Block",
+        onClick: () => {
+          void copyTextToClipboard(codeText).then((ok) => {
+            showToast(
+              ok ? "Copied code block to clipboard" : "Could not copy code block.",
+              !ok
+            );
+          });
+        },
+      })
+    );
+  }
+
+  const sep = document.createElement("div");
+  sep.className = "tab-context-separator";
+  sep.setAttribute("role", "separator");
+  tabContextMenuEl.appendChild(sep);
+
+  tabContextMenuEl.appendChild(
+    createContextMenuItem({
+      label: "Select All",
+      meta: "Ctrl+A",
+      onClick: () => {
+        const range = document.createRange();
+        range.selectNodeContents(markdownBodyEl);
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      },
+    })
+  );
+
+  positionContextMenu(event.clientX, event.clientY);
+}
+
+async function openTabContextMenu(
+  tab: DocumentTab,
+  coords: TabContextMenuCoords
+): Promise<void> {
+  closeWindowSwitcherMenu();
+  closeSaveSplitMenu();
+  closeRecentFilesMenu();
+
+  if (isTauriRuntime()) {
+    try {
+      const latest = await listOpenWindows();
+      if (latest.length > 0) {
+        renderWindowSwitcher(latest);
+      }
+    } catch {
+      // Fall back to cached openWindowsList
+    }
+  }
+
+  // Ensure the target tab still exists after awaiting the window list
+  if (!tabBar.allTabs.some((t) => t.id === tab.id)) {
+    return;
+  }
+
+  if (tab.id === tabBar.activeTab?.id && editorController.isOpen) {
+    tab.rawMarkdown = editorController.content;
+  }
+  const canSave = tabBar.isTabDirty(tab) || tab.filePath === null;
+
+  tabContextMenuEl.innerHTML = "";
+  tabContextMenuEl.setAttribute("aria-label", "Tab actions");
+
+  tabContextMenuEl.appendChild(
+    createContextMenuItem({
+      label: "Save",
+      meta: "Ctrl+S",
+      disabled: !canSave,
+      onClick: () => {
+        void saveTab(tab, false);
+      },
+    })
+  );
+
+  tabContextMenuEl.appendChild(
+    createContextMenuItem({
+      label: "Save As",
+      meta: "Ctrl+Shift+S",
+      onClick: () => {
+        void saveTab(tab, true);
+      },
+    })
+  );
+
+  const saveSep = document.createElement("div");
+  saveSep.className = "tab-context-separator";
+  saveSep.setAttribute("role", "separator");
+  tabContextMenuEl.appendChild(saveSep);
+
+  tabContextMenuEl.appendChild(
+    createContextMenuItem({
+      label: "Close Tab",
+      meta: "Ctrl+W",
+      onClick: () => {
+        void closeTab(tab);
+      },
+    })
+  );
+
+  if (tabBar.count > 1) {
+    tabContextMenuEl.appendChild(
+      createContextMenuItem({
+        label: "Close Other Tabs",
+        onClick: () => {
+          void closeOtherTabs(tab);
+        },
+      })
+    );
+  }
+
+  if (isTauriRuntime() && tabBar.count > 1) {
+    const sep = document.createElement("div");
+    sep.className = "tab-context-separator";
+    sep.setAttribute("role", "separator");
+    tabContextMenuEl.appendChild(sep);
+
+    tabContextMenuEl.appendChild(
+      createContextMenuItem({
+        label: "Move to New Window",
+        onClick: () => {
+          void detachTabIntoNewWindow(tab, {
+            clientX: coords.clientX + 40,
+            clientY: coords.clientY + 40,
+            offsetX: 120,
+          });
+        },
+      })
+    );
+  }
+
   const myLabel = getCurrentWindowLabel();
+  const otherWindows = openWindowsList.filter((w) => w.label !== myLabel);
+
+  if (isTauriRuntime() && otherWindows.length > 0) {
+    const sep = document.createElement("div");
+    sep.className = "tab-context-separator";
+    sep.setAttribute("role", "separator");
+    tabContextMenuEl.appendChild(sep);
+
+    const header = document.createElement("div");
+    header.className = "tab-context-header";
+    header.textContent = "Move to Window";
+    tabContextMenuEl.appendChild(header);
+
+    for (const win of otherWindows) {
+      const meta =
+        win.tabCount > 0
+          ? win.tabCount === 1
+            ? "1 tab"
+            : `${win.tabCount} tabs`
+          : "Welcome";
+      tabContextMenuEl.appendChild(
+        createContextMenuItem({
+          label: win.title || "Markdown Reader",
+          meta,
+          onClick: () => {
+            void moveTabToExistingWindow(tab, win.label);
+          },
+        })
+      );
+    }
+  }
+
+  positionContextMenu(coords.clientX, coords.clientY);
+}
+
+function renderWindowSwitcher(windows: OpenWindowInfo[]): void {
+  const myLabel = getCurrentWindowLabel();
+  const effectiveWindows: OpenWindowInfo[] =
+    windows.length > 0
+      ? windows
+      : [
+          {
+            label: myLabel,
+            title: tabBar.activeTab?.fileName || "Markdown Reader",
+            tabCount: tabBar.count,
+          },
+        ];
+
+  openWindowsList = effectiveWindows;
+  const count = effectiveWindows.length;
+  const hasMultiple = count > 1;
+
+  windowSwitcherCountEl.textContent = String(count);
+  windowSwitcherCountEl.classList.toggle("hidden", !hasMultiple);
+  windowSplitBtnEl.classList.toggle("has-multiple", hasMultiple);
+  windowSwitcherBtn.title = hasMultiple
+    ? `Open windows (${count} open)`
+    : "Open windows (1 open)";
+  windowSwitcherBtn.setAttribute(
+    "aria-label",
+    hasMultiple ? `Open windows (${count} open)` : "Open windows (1 open)"
+  );
+
   windowSwitcherMenuEl.innerHTML = "";
 
   const header = document.createElement("div");
@@ -325,12 +1044,18 @@ function renderWindowSwitcher(windows: OpenWindowInfo[]): void {
   header.textContent = `Open Windows (${count})`;
   windowSwitcherMenuEl.appendChild(header);
 
-  for (const win of windows) {
+  for (const win of effectiveWindows) {
     const isCurrent = win.label === myLabel;
-    const item = document.createElement("button");
-    item.type = "button";
-    item.className = `window-switcher-item${isCurrent ? " is-current" : ""}`;
-    item.setAttribute("role", "menuitem");
+    const displayTitle = win.title || "Markdown Reader";
+
+    const row = document.createElement("div");
+    row.className = `window-switcher-item${isCurrent ? " is-current" : ""}`;
+    row.setAttribute("role", "none");
+
+    const selectBtn = document.createElement("button");
+    selectBtn.type = "button";
+    selectBtn.className = "window-switcher-select";
+    selectBtn.setAttribute("role", "menuitem");
 
     const main = document.createElement("span");
     main.className = "window-switcher-item-main";
@@ -341,7 +1066,7 @@ function renderWindowSwitcher(windows: OpenWindowInfo[]): void {
 
     const title = document.createElement("span");
     title.className = "window-switcher-title";
-    title.textContent = win.title || "Markdown Reader";
+    title.textContent = displayTitle;
 
     main.appendChild(dot);
     main.appendChild(title);
@@ -356,10 +1081,29 @@ function renderWindowSwitcher(windows: OpenWindowInfo[]): void {
       meta.textContent = "Welcome";
     }
 
-    item.appendChild(main);
-    item.appendChild(meta);
+    selectBtn.appendChild(main);
+    selectBtn.appendChild(meta);
 
-    item.addEventListener("click", async () => {
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "window-switcher-close";
+    closeBtn.title = `Close ${displayTitle}`;
+    closeBtn.setAttribute("aria-label", `Close ${displayTitle}`);
+    closeBtn.innerHTML =
+      '<svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M1.25 1.25 8.75 8.75M8.75 1.25 1.25 8.75" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>';
+
+    const requestCloseWindow = async () => {
+      if (isCurrent) {
+        closeWindowSwitcherMenu();
+      }
+      try {
+        await closeWindow(win.label);
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    };
+
+    selectBtn.addEventListener("click", async () => {
       closeWindowSwitcherMenu();
       if (!isCurrent) {
         try {
@@ -370,8 +1114,32 @@ function renderWindowSwitcher(windows: OpenWindowInfo[]): void {
       }
     });
 
-    windowSwitcherMenuEl.appendChild(item);
+    closeBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void requestCloseWindow();
+    });
+
+    // Block WebView2 middle-click autoscroll and support middle-clicking a row to close it
+    wireMiddleClickClose(row, () => {
+      void requestCloseWindow();
+    });
+
+    row.appendChild(selectBtn);
+    row.appendChild(closeBtn);
+    windowSwitcherMenuEl.appendChild(row);
   }
+}
+
+function resetCopyPathFeedback(): void {
+  if (copyPathResetTimer !== null) {
+    window.clearTimeout(copyPathResetTimer);
+    copyPathResetTimer = null;
+  }
+  copyPathBtn.classList.remove("is-copied");
+  copyPathIconEl.classList.remove("hidden");
+  copiedPathIconEl.classList.add("hidden");
+  copyPathBtn.title = "Copy file path";
+  copyPathBtn.setAttribute("aria-label", "Copy file path");
 }
 
 function syncWindowSummary(): void {
@@ -381,8 +1149,9 @@ function syncWindowSummary(): void {
 }
 
 async function renderActiveTab(tab: DocumentTab): Promise<void> {
+  pendingModeScrollPos = null;
+  pendingPreviewScrollRestore = null;
   tabBar.setActiveId(tab.id);
-  titlebarWelcomeActionsEl.classList.add("hidden");
   docFilenameEl.textContent = tab.fileName;
   updateWordMeta(tab.wordCount, tab.readingTimeMinutes);
 
@@ -391,14 +1160,13 @@ async function renderActiveTab(tab: DocumentTab): Promise<void> {
     (tab.isSample ? "Built-in Sample Document" : "Unsaved Document");
   docPathEl.textContent = pathLabel;
   docPathEl.title = pathLabel;
-
-  popOutBtn.title = tab.filePath
-    ? `Open ${tab.fileName} in a new window`
-    : "Open a new window";
+  resetCopyPathFeedback();
+  copyPathBtn.classList.toggle("hidden", !tab.filePath);
 
   welcomeScreenEl.classList.add("hidden");
   documentShellEl.classList.remove("hidden");
 
+  scrollSync.suppressFor(150);
   editorController.loadDocument({
     filePath: tab.filePath,
     fileName: tab.fileName,
@@ -411,6 +1179,8 @@ async function renderActiveTab(tab: DocumentTab): Promise<void> {
 
   // Cancel any in-flight wheel animation before restoring per-tab scroll positions
   smoothScroll.cancelAll();
+  scrollSync.suppressFor(150);
+  scrollSync.invalidateAll();
   editorTextareaEl.scrollTop = tab.editorScrollTop;
   if (tab.viewMode === "split") {
     previewPaneEl.scrollTop = tab.previewScrollTop;
@@ -428,16 +1198,131 @@ async function switchToTab(target: DocumentTab): Promise<void> {
 }
 
 function showWelcomeScreen(): void {
+  pendingModeScrollPos = null;
+  pendingPreviewScrollRestore = null;
   smoothScroll.cancelAll();
+  scrollSync.setActive(false);
+  closeSplitWidthPopover();
+  closeSaveSplitMenu();
+  splitWidthBtn.classList.add("hidden");
+  syncScrollBtn.classList.add("hidden");
   editorController.closeDocument();
-  titlebarWelcomeActionsEl.classList.remove("hidden");
   documentShellEl.classList.add("hidden");
   welcomeScreenEl.classList.remove("hidden");
   docFilenameEl.textContent = "Markdown Reader";
   docMetaEl.classList.add("hidden");
+  resetCopyPathFeedback();
+  copyPathBtn.classList.add("hidden");
   document.title = "Markdown Reader";
   viewportEl.scrollTop = 0;
   syncWindowSummary();
+}
+
+async function closeOtherTabs(keepTab: DocumentTab): Promise<void> {
+  const others = tabBar.allTabs.filter((t) => t.id !== keepTab.id);
+  for (const other of others) {
+    const beforeCount = tabBar.count;
+    await closeTab(other);
+    // Stop if the user cancelled an unsaved-changes prompt
+    if (tabBar.count === beforeCount) {
+      break;
+    }
+  }
+}
+
+async function moveTabToExistingWindow(
+  tab: DocumentTab,
+  targetLabel: string
+): Promise<void> {
+  const wasOnlyTab = tabBar.count === 1;
+  const payload = buildDetachedTabPayload(tab);
+
+  try {
+    await moveTabToWindow(targetLabel, payload);
+  } catch (err) {
+    showToast(`Could not move tab: ${String(err)}`, true);
+    return;
+  }
+
+  const nextActive = tabBar.removeTab(tab.id);
+  if (nextActive) {
+    await renderActiveTab(nextActive);
+  } else if (wasOnlyTab && isTauriRuntime()) {
+    await closeCurrentWindow();
+  } else {
+    showWelcomeScreen();
+  }
+}
+
+async function detachTabIntoNewWindow(
+  tab: DocumentTab,
+  coords: TabDetachCoords
+): Promise<void> {
+  if (tabBar.count <= 1) return;
+
+  const payload = buildDetachedTabPayload(tab);
+
+  const scaleFactor = settingsController.current.uiScale / 100;
+  try {
+    await detachTabToWindow(
+      payload,
+      coords.clientX * scaleFactor,
+      coords.clientY * scaleFactor,
+      coords.offsetX * scaleFactor
+    );
+  } catch (err) {
+    showToast(`Could not detach tab: ${String(err)}`, true);
+    return;
+  }
+
+  const nextActive = tabBar.removeTab(tab.id);
+  if (nextActive) {
+    await renderActiveTab(nextActive);
+  } else {
+    showWelcomeScreen();
+  }
+}
+
+async function openDetachedTabPayload(payload: DetachedTabPayload): Promise<void> {
+  try {
+    snapshotActiveTab();
+
+    // If the moved tab is an unmodified saved file already open here, just focus it
+    if (payload.filePath && payload.rawMarkdown === payload.savedMarkdown) {
+      const existing = tabBar.findByFilePath(payload.filePath);
+      if (existing && !tabBar.isTabDirty(existing)) {
+        await renderActiveTab(existing);
+        return;
+      }
+    }
+
+    const rendered = await renderMarkdownSource(payload.rawMarkdown, payload.baseId);
+    const validMode: ViewMode =
+      payload.viewMode === "split" || payload.viewMode === "edit"
+        ? payload.viewMode
+        : "read";
+
+    const tab = tabBar.createTab({
+      filePath: payload.filePath,
+      fileName: payload.fileName,
+      parentDir: payload.parentDir,
+      baseId: payload.baseId,
+      title: rendered.title ?? payload.title,
+      rawMarkdown: payload.rawMarkdown,
+      savedMarkdown: payload.savedMarkdown,
+      html: rendered.html,
+      wordCount: rendered.wordCount,
+      readingTimeMinutes: rendered.readingTimeMinutes,
+      viewMode: validMode,
+      previewScrollTop: payload.previewScrollTop,
+      editorScrollTop: payload.editorScrollTop,
+      isSample: payload.isSample,
+    });
+
+    await renderActiveTab(tab);
+  } catch (err) {
+    showToast(`Could not restore moved tab: ${String(err)}`, true);
+  }
 }
 
 async function closeTab(tab: DocumentTab): Promise<void> {
@@ -480,6 +1365,7 @@ async function openRenderedDocumentInTab(
   snapshotActiveTab();
 
   if (doc.filePath) {
+    recordRecentFile(doc.filePath, doc.fileName);
     const existing = tabBar.findByFilePath(doc.filePath);
     if (existing) {
       await renderActiveTab(existing);
@@ -606,6 +1492,7 @@ async function saveTab(
 
   try {
     const saved = await saveMarkdownFile(targetPath, content);
+    recordRecentFile(saved.filePath, saved.fileName);
     tab.filePath = saved.filePath;
     tab.fileName = saved.fileName;
     tab.parentDir = saved.parentDir;
@@ -619,6 +1506,8 @@ async function saveTab(
       docFilenameEl.textContent = saved.fileName;
       docPathEl.textContent = saved.filePath;
       docPathEl.title = saved.filePath;
+      resetCopyPathFeedback();
+      copyPathBtn.classList.remove("hidden");
     }
     tabBar.render();
     syncWindowSummary();
@@ -710,13 +1599,139 @@ function wireBrowserFallbackDragDrop(): void {
   });
 }
 
+function wireSplitPaneResizer(): void {
+  const STORAGE_KEY = "markdown-reader.split-ratio";
+  const MIN_PERCENT = 20;
+  const MAX_PERCENT = 80;
+  const DEFAULT_PERCENT = 50;
+
+  let currentPercent = DEFAULT_PERCENT;
+
+  const applySplitPercent = (percent: number, persist: boolean) => {
+    const clamped = Math.max(
+      MIN_PERCENT,
+      Math.min(MAX_PERCENT, Math.round(percent * 10) / 10)
+    );
+    currentPercent = clamped;
+    const right = Math.round((100 - clamped) * 10) / 10;
+    workspaceGridEl.style.setProperty("--split-left-fr", `${clamped}fr`);
+    workspaceGridEl.style.setProperty("--split-right-fr", `${right}fr`);
+    splitResizerEl.setAttribute("aria-valuenow", String(Math.round(clamped)));
+    if (persist) {
+      window.localStorage.setItem(STORAGE_KEY, String(clamped));
+    }
+  };
+
+  try {
+    const saved = Number.parseFloat(window.localStorage.getItem(STORAGE_KEY) ?? "");
+    if (Number.isFinite(saved) && saved >= MIN_PERCENT && saved <= MAX_PERCENT) {
+      applySplitPercent(saved, false);
+    } else {
+      applySplitPercent(DEFAULT_PERCENT, false);
+    }
+  } catch {
+    applySplitPercent(DEFAULT_PERCENT, false);
+  }
+
+  let activePointerId: number | null = null;
+
+  const finishResize = (persist: boolean) => {
+    if (activePointerId === null) return;
+    const pid = activePointerId;
+    activePointerId = null;
+    splitResizerEl.classList.remove("is-resizing");
+    document.body.classList.remove("is-split-resizing");
+    try {
+      if (splitResizerEl.hasPointerCapture(pid)) {
+        splitResizerEl.releasePointerCapture(pid);
+      }
+    } catch {
+      // Ignore release errors
+    }
+    if (persist) {
+      applySplitPercent(currentPercent, true);
+    }
+    scrollSync.invalidateAll();
+  };
+
+  splitResizerEl.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || editorController.mode !== "split") return;
+    event.preventDefault();
+    activePointerId = event.pointerId;
+    splitResizerEl.classList.add("is-resizing");
+    document.body.classList.add("is-split-resizing");
+    try {
+      splitResizerEl.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable
+    }
+  });
+
+  splitResizerEl.addEventListener("pointermove", (event) => {
+    if (activePointerId !== event.pointerId) return;
+    const gridRect = workspaceGridEl.getBoundingClientRect();
+    if (gridRect.width <= 0) return;
+    const rawPercent = ((event.clientX - gridRect.left) / gridRect.width) * 100;
+    applySplitPercent(rawPercent, false);
+  });
+
+  splitResizerEl.addEventListener("pointerup", (event) => {
+    if (activePointerId !== event.pointerId) return;
+    finishResize(true);
+  });
+
+  splitResizerEl.addEventListener("pointercancel", (event) => {
+    if (activePointerId !== event.pointerId) return;
+    finishResize(true);
+  });
+
+  splitResizerEl.addEventListener("dblclick", () => {
+    applySplitPercent(DEFAULT_PERCENT, true);
+    scrollSync.invalidateAll();
+  });
+
+  splitResizerEl.addEventListener("keydown", (event) => {
+    if (editorController.mode !== "split") return;
+    const step = event.shiftKey ? 5 : 2;
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      applySplitPercent(currentPercent - step, true);
+      scrollSync.invalidateAll();
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      applySplitPercent(currentPercent + step, true);
+      scrollSync.invalidateAll();
+    } else if (event.key === "Home" || event.key === "0") {
+      event.preventDefault();
+      applySplitPercent(DEFAULT_PERCENT, true);
+      scrollSync.invalidateAll();
+    }
+  });
+}
+
 async function bootstrap(): Promise<void> {
+  wireSplitPaneResizer();
+
   viewportEl.addEventListener("scroll", () => {
     titlebarEl.classList.toggle("scrolled", viewportEl.scrollTop > 4);
   });
 
   openBtn.addEventListener("click", () => {
+    closeRecentFilesMenu();
     void triggerOpenFileDialog();
+  });
+
+  openMenuBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (recentFilesMenuEl.classList.contains("hidden")) {
+      openRecentFilesMenu();
+    } else {
+      closeRecentFilesMenu();
+    }
+  });
+
+  recentFilesMenuEl.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
   });
 
   titlebarNewTabBtn.addEventListener("click", () => {
@@ -724,24 +1739,108 @@ async function bootstrap(): Promise<void> {
   });
 
   titlebarNewWinBtn.addEventListener("click", () => {
+    closeWindowSwitcherMenu();
+    closeRecentFilesMenu();
     void openFreshWindow();
   });
 
   windowSwitcherBtn.addEventListener("click", async (event) => {
     event.stopPropagation();
+    closeRecentFilesMenu();
+    closeSaveSplitMenu();
+    closeTabContextMenu();
+    closeSplitWidthPopover();
     const isHidden = windowSwitcherMenuEl.classList.contains("hidden");
     if (isHidden) {
       const latest = await listOpenWindows();
-      if (latest.length > 0) {
-        renderWindowSwitcher(latest);
-      }
-      if (openWindowsList.length > 1) {
-        windowSwitcherMenuEl.classList.remove("hidden");
-        windowSwitcherBtn.setAttribute("aria-expanded", "true");
-      }
+      renderWindowSwitcher(latest);
+      windowSwitcherMenuEl.classList.remove("hidden");
+      windowSwitcherBtn.setAttribute("aria-expanded", "true");
+      windowSplitBtnEl.classList.add("is-open");
     } else {
       closeWindowSwitcherMenu();
     }
+  });
+
+  windowSwitcherMenuEl.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+  });
+
+  // Cancel any deferred post-render scroll restore if the user scrolls manually
+  const cancelPendingRestore = () => {
+    pendingPreviewScrollRestore = null;
+  };
+  viewportEl.addEventListener("wheel", cancelPendingRestore, { passive: true });
+  viewportEl.addEventListener("pointerdown", cancelPendingRestore, { passive: true });
+  previewPaneEl.addEventListener("wheel", cancelPendingRestore, { passive: true });
+  previewPaneEl.addEventListener("pointerdown", cancelPendingRestore, { passive: true });
+
+  // Suppress native WebView browser context menu everywhere except the
+  // Markdown source editor; show our Fluent copy menu in the reader pane
+  document.addEventListener("contextmenu", (event) => {
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target === editorTextareaEl || target.closest("#markdown-editor"))
+    ) {
+      closeTabContextMenu();
+      return;
+    }
+    event.preventDefault();
+    if (target && (target === previewPaneEl || previewPaneEl.contains(target))) {
+      openReaderContextMenu(event);
+    }
+  });
+
+  tabContextMenuEl.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+  });
+
+  document.addEventListener("pointerdown", (event) => {
+    const target = event.target as Node;
+    if (
+      !tabContextMenuEl.classList.contains("hidden") &&
+      !tabContextMenuEl.contains(target)
+    ) {
+      closeTabContextMenu();
+    }
+    if (
+      !splitWidthPopoverEl.classList.contains("hidden") &&
+      !splitWidthPopoverEl.contains(target) &&
+      !splitWidthBtn.contains(target)
+    ) {
+      closeSplitWidthPopover();
+    }
+    if (
+      !saveSplitMenuEl.classList.contains("hidden") &&
+      !saveSplitMenuEl.contains(target) &&
+      !saveMenuBtn.contains(target)
+    ) {
+      closeSaveSplitMenu();
+    }
+    if (
+      !recentFilesMenuEl.classList.contains("hidden") &&
+      !recentFilesMenuEl.contains(target) &&
+      !openMenuBtn.contains(target)
+    ) {
+      closeRecentFilesMenu();
+    }
+  });
+
+  window.addEventListener("blur", () => {
+    closeTabContextMenu();
+    closeSplitWidthPopover();
+    closeSaveSplitMenu();
+    closeRecentFilesMenu();
+    closeWindowSwitcherMenu();
+  });
+
+  window.addEventListener("resize", () => {
+    closeTabContextMenu();
+    closeSplitWidthPopover();
+    closeSaveSplitMenu();
+    closeRecentFilesMenu();
+    closeWindowSwitcherMenu();
   });
 
   document.addEventListener("click", (event) => {
@@ -766,24 +1865,94 @@ async function bootstrap(): Promise<void> {
   });
 
   saveBtn.addEventListener("click", () => {
+    closeSaveSplitMenu();
+    void saveCurrentDocument(false);
+  });
+
+  saveMenuBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (saveSplitMenuEl.classList.contains("hidden")) {
+      openSaveSplitMenu();
+    } else {
+      closeSaveSplitMenu();
+    }
+  });
+
+  saveSplitMenuEl.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+  });
+
+  splitWidthBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (splitWidthPopoverEl.classList.contains("hidden")) {
+      openSplitWidthPopover();
+    } else {
+      closeSplitWidthPopover();
+    }
+  });
+
+  syncScrollBtn.addEventListener("click", () => {
+    const next = !settingsController.current.splitSyncScroll;
+    settingsController.setSplitSyncScroll(next);
+    if (next && editorController.mode === "split") {
+      scrollSync.syncFrom("editor");
+    }
+  });
+
+  saveMenuSaveBtn.addEventListener("click", () => {
+    closeSaveSplitMenu();
     void saveCurrentDocument(false);
   });
 
   saveAsBtn.addEventListener("click", () => {
+    closeSaveSplitMenu();
     void saveCurrentDocument(true);
   });
 
-  popOutBtn.addEventListener("click", () => {
-    const active = tabBar.activeTab;
-    void openFreshWindow(active?.filePath ?? undefined);
-  });
-
-  closeTabBtn.addEventListener("click", () => {
+  docCloseBtn.addEventListener("click", () => {
+    closeSaveSplitMenu();
+    closeSplitWidthPopover();
     const active = tabBar.activeTab;
     if (active) {
       void closeTab(active);
     }
   });
+
+  copyPathBtn.addEventListener("click", () => {
+    const filePath = tabBar.activeTab?.filePath;
+    if (!filePath) return;
+    void copyTextToClipboard(filePath).then((ok) => {
+      if (!ok) {
+        showToast("Could not copy file path.", true);
+        return;
+      }
+      resetCopyPathFeedback();
+      copyPathBtn.classList.add("is-copied");
+      copyPathIconEl.classList.add("hidden");
+      copiedPathIconEl.classList.remove("hidden");
+      copyPathBtn.title = "Copied file path";
+      copyPathBtn.setAttribute("aria-label", "Copied file path");
+      showToast("Copied file path to clipboard");
+      copyPathResetTimer = window.setTimeout(() => {
+        resetCopyPathFeedback();
+      }, 1600);
+    });
+  });
+
+  // Right-clicking the document title (top bar or document header bar) shows the
+  // same Fluent tab context menu for the active tab, with irrelevant options hidden
+  const handleDocumentTitleContextMenu = (event: MouseEvent) => {
+    event.preventDefault();
+    const active = tabBar.activeTab;
+    if (!active) return;
+    void openTabContextMenu(active, {
+      clientX: event.clientX,
+      clientY: event.clientY,
+    });
+  };
+
+  titlebarLeftEl.addEventListener("contextmenu", handleDocumentTitleContextMenu);
+  docHeaderBarEl.addEventListener("contextmenu", handleDocumentTitleContextMenu);
 
   // Global keyboard shortcuts
   window.addEventListener("keydown", (event) => {
@@ -792,6 +1961,26 @@ async function bootstrap(): Promise<void> {
     if (event.key === "Escape") {
       if (unsavedDialog.cancelIfOpen()) {
         event.preventDefault();
+        return;
+      }
+      if (!tabContextMenuEl.classList.contains("hidden")) {
+        event.preventDefault();
+        closeTabContextMenu();
+        return;
+      }
+      if (!splitWidthPopoverEl.classList.contains("hidden")) {
+        event.preventDefault();
+        closeSplitWidthPopover();
+        return;
+      }
+      if (!saveSplitMenuEl.classList.contains("hidden")) {
+        event.preventDefault();
+        closeSaveSplitMenu();
+        return;
+      }
+      if (!recentFilesMenuEl.classList.contains("hidden")) {
+        event.preventDefault();
+        closeRecentFilesMenu();
         return;
       }
       if (!windowSwitcherMenuEl.classList.contains("hidden")) {
@@ -853,8 +2042,50 @@ async function bootstrap(): Promise<void> {
     } else if (key === ",") {
       event.preventDefault();
       settingsController.toggle();
+    } else if (
+      !event.altKey &&
+      (event.key === "+" ||
+        event.key === "=" ||
+        event.code === "Equal" ||
+        event.code === "NumpadAdd")
+    ) {
+      event.preventDefault();
+      const nextScale = settingsController.adjustUiScale(10);
+      showToast(`Scale: ${nextScale}%`);
+    } else if (
+      !event.altKey &&
+      (event.key === "-" ||
+        event.key === "_" ||
+        event.code === "Minus" ||
+        event.code === "NumpadSubtract")
+    ) {
+      event.preventDefault();
+      const nextScale = settingsController.adjustUiScale(-10);
+      showToast(`Scale: ${nextScale}%`);
+    } else if (
+      !event.altKey &&
+      (event.key === "0" ||
+        event.code === "Digit0" ||
+        event.code === "Numpad0")
+    ) {
+      event.preventDefault();
+      settingsController.setUiScale(100);
+      showToast("Scale: 100% (Default)");
     }
   });
+
+  // Route Ctrl+MouseWheel zoom through SettingsController so scale stays synced with Settings
+  window.addEventListener(
+    "wheel",
+    (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.deltaY === 0) return;
+      event.preventDefault();
+      const delta = event.deltaY < 0 ? 10 : -10;
+      const nextScale = settingsController.adjustUiScale(delta);
+      showToast(`Scale: ${nextScale}%`);
+    },
+    { passive: false }
+  );
 
   // Refresh live Windows system accent colour and window list whenever the window regains focus
   window.addEventListener("focus", () => {
@@ -888,6 +2119,9 @@ async function bootstrap(): Promise<void> {
 
       const isSingle = dirtyTabs.length === 1;
       const namesList = dirtyTabs.map((t) => `"${t.fileName}"`).join(", ");
+      if (isTauriRuntime()) {
+        void focusWindow(getCurrentWindowLabel()).catch(() => {});
+      }
       const choice = await unsavedDialog.ask({
         title: "Save changes?",
         message: isSingle
@@ -919,11 +2153,20 @@ async function bootstrap(): Promise<void> {
   });
 
   const platform = await getPlatformInfo();
+  document.documentElement.classList.toggle("window-inactive", !platform.isFocused);
+  await onWindowFocusChanged((focused) => {
+    document.documentElement.classList.toggle("window-inactive", !focused);
+  });
+
   await themeController.init();
   settingsController.setEffectiveTheme(themeController.effectiveTheme);
   settingsController.setSystemAccent(platform.systemAccent);
 
   if (isTauriRuntime()) {
+    await onSettingsChanged((settingsJson) => {
+      settingsController.applyExternalSettingsJson(settingsJson);
+    });
+
     await onWindowsChanged((windows) => {
       renderWindowSwitcher(windows);
     });
@@ -949,9 +2192,18 @@ async function bootstrap(): Promise<void> {
       void loadFilesFromPaths([filePath]);
     });
 
-    const initialFile = await getInitialFile();
-    if (initialFile) {
-      await loadFilesFromPaths([initialFile]);
+    await onReceiveMovedTab((payload) => {
+      void openDetachedTabPayload(payload);
+    });
+
+    const detachedTab = await takeDetachedTab();
+    if (detachedTab) {
+      await openDetachedTabPayload(detachedTab);
+    } else {
+      const initialFile = await getInitialFile();
+      if (initialFile) {
+        await loadFilesFromPaths([initialFile]);
+      }
     }
   } else {
     wireBrowserFallbackDragDrop();

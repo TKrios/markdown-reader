@@ -25,11 +25,6 @@ export default defineConfig({
       process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari13",
     minify: !process.env.TAURI_ENV_DEBUG,
     sourcemap: Boolean(process.env.TAURI_ENV_DEBUG),
-    assetsInlineLimit: 65536,
-    rolldownOptions: {
-      output: {
-        codeSplitting: false,
-      },
-    },
+    assetsInlineLimit: 4096,
   },
 });

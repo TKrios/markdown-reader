@@ -36,7 +36,7 @@ export class SmoothScrollController {
     }
   }
 
-  private cancel(container: HTMLElement): void {
+  cancel(container: HTMLElement): void {
     const state = this.states.get(container);
     if (!state) return;
     if (state.rafId !== null) {

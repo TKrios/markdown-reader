@@ -1,5 +1,6 @@
 import {
   onNativeThemeChanged,
+  onThemeModeChanged,
   setNativeThemeMode,
   type ThemeMode,
 } from "./bridge";
@@ -20,12 +21,22 @@ export class ThemeController {
     this.buttons = buttons;
     this.onEffectiveChange = onEffectiveChange;
     this.mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-    this.resolvedTheme = this.mediaQuery.matches ? "dark" : "light";
 
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved === "system" || saved === "light" || saved === "dark") {
       this.mode = saved;
     }
+
+    this.resolvedTheme =
+      this.mode === "system"
+        ? this.mediaQuery.matches
+          ? "dark"
+          : "light"
+        : this.mode;
+
+    // Apply immediately so newly opened windows render in the saved theme on first paint
+    this.applyDomTheme();
+    this.syncButtons();
 
     this.buttons.forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -47,6 +58,27 @@ export class ThemeController {
         }
       }
     });
+
+    // Browser multi-tab fallback when running outside Tauri
+    window.addEventListener("storage", (event) => {
+      if (event.key !== STORAGE_KEY) return;
+      const val = event.newValue;
+      if (val !== "system" && val !== "light" && val !== "dark") return;
+      if (val === this.mode) return;
+      const previousEffective = this.resolvedTheme;
+      this.mode = val;
+      this.resolvedTheme =
+        val === "system"
+          ? this.mediaQuery.matches
+            ? "dark"
+            : "light"
+          : val;
+      this.syncButtons();
+      this.applyDomTheme();
+      if (this.resolvedTheme !== previousEffective) {
+        this.onEffectiveChange(this.resolvedTheme);
+      }
+    });
   }
 
   get effectiveTheme(): "light" | "dark" {
@@ -56,7 +88,9 @@ export class ThemeController {
   async init(): Promise<void> {
     this.syncButtons();
 
-    const nativeResult = await setNativeThemeMode(this.mode);
+    // Sync this window (and Rust AppState) to the persisted theme without
+    // redundantly re-broadcasting to already-open windows.
+    const nativeResult = await setNativeThemeMode(this.mode, false);
     if (nativeResult) {
       this.resolvedTheme = nativeResult.effectiveTheme;
       document.documentElement.classList.toggle("mica-active", nativeResult.micaActive);
@@ -70,6 +104,19 @@ export class ThemeController {
     }
 
     this.applyDomTheme();
+
+    // Sync immediately whenever another open window changes the theme preference
+    await onThemeModeChanged((payload) => {
+      const previousEffective = this.resolvedTheme;
+      this.mode = payload.mode;
+      this.resolvedTheme = payload.effectiveTheme;
+      document.documentElement.classList.toggle("mica-active", payload.micaActive);
+      this.syncButtons();
+      this.applyDomTheme();
+      if (this.resolvedTheme !== previousEffective) {
+        this.onEffectiveChange(this.resolvedTheme);
+      }
+    });
 
     // Listen to OS theme changes natively via Tauri so live Windows 11 theme
     // toggles immediately update the document surface while in "system" mode.
@@ -96,7 +143,7 @@ export class ThemeController {
       this.applyDomTheme();
     }
 
-    const nativeResult = await setNativeThemeMode(next);
+    const nativeResult = await setNativeThemeMode(next, true);
     if (nativeResult) {
       this.resolvedTheme = nativeResult.effectiveTheme;
       document.documentElement.classList.toggle("mica-active", nativeResult.micaActive);
