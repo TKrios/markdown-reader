@@ -708,16 +708,16 @@ flowchart LR
     #[test]
     fn strips_windows_verbatim_path_prefixes_for_display() {
         assert_eq!(
-            format_display_path(Path::new(r"\\?\C:\Users\Anthony\Desktop\test file.md")),
-            r"C:\Users\Anthony\Desktop\test file.md"
+            format_display_path(Path::new(r"\\?\C:\Users\User\Desktop\test file.md")),
+            r"C:\Users\User\Desktop\test file.md"
         );
         assert_eq!(
             format_display_path(Path::new(r"\\?\UNC\server\share\docs\readme.md")),
             r"\\server\share\docs\readme.md"
         );
         assert_eq!(
-            format_display_path(Path::new(r"C:\Users\Anthony\Desktop\test file.md")),
-            r"C:\Users\Anthony\Desktop\test file.md"
+            format_display_path(Path::new(r"C:\Users\User\Desktop\test file.md")),
+            r"C:\Users\User\Desktop\test file.md"
         );
     }
 

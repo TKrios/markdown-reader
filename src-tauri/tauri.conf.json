@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Markdown Reader",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "identifier": "com.tkrios.markdown-reader",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -32,6 +32,14 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "TKrios",
+    "homepage": "https://github.com/TKrios/markdown-reader",
+    "copyright": "Copyright © 2026 TKrios",
+    "license": "GPL-3.0-or-later",
+    "licenseFile": "../LICENSE",
+    "category": "Productivity",
+    "shortDescription": "Fast, native Windows 11 Markdown reader and editor",
+    "longDescription": "A fast, modern Windows 11 desktop Markdown reader and editor built with Rust and Tauri v2, featuring Fluent Design, native Mica translucency, GitHub Flavored Markdown, KaTeX math, Mermaid diagrams, Windows 11 spellchecking, and clean printing.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -45,7 +53,7 @@
         "name": "Markdown Document",
         "description": "Markdown Document",
         "mimeType": "text/markdown",
-        "role": "Viewer"
+        "role": "Editor"
       }
     ],
     "windows": {

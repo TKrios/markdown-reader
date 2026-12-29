@@ -1,8 +1,30 @@
 {
   "name": "markdown-reader",
   "private": true,
-  "version": "0.1.0",
-  "description": "A modern Windows 11 Markdown reader built with Rust and Tauri v2",
+  "version": "1.0.0",
+  "description": "A fast, native Windows 11 Markdown reader and editor built with Rust and Tauri v2",
+  "license": "GPL-3.0-or-later",
+  "author": "TKrios",
+  "homepage": "https://github.com/TKrios/markdown-reader#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TKrios/markdown-reader.git"
+  },
+  "bugs": {
+    "url": "https://github.com/TKrios/markdown-reader/issues"
+  },
+  "keywords": [
+    "markdown",
+    "reader",
+    "editor",
+    "windows",
+    "windows-11",
+    "fluent-design",
+    "tauri",
+    "rust",
+    "katex",
+    "mermaid"
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -1,8 +1,12 @@
 [package]
 name = "markdown-reader"
-version = "0.1.0"
-description = "A modern Windows 11 desktop GUI for reading Markdown files"
+version = "1.0.0"
+description = "A fast, native Windows 11 Markdown reader and editor built with Rust and Tauri v2"
 authors = ["TKrios"]
+license = "GPL-3.0-or-later"
+repository = "https://github.com/TKrios/markdown-reader"
+homepage = "https://github.com/TKrios/markdown-reader"
+readme = "../README.md"
 edition = "2021"
 
 [lib]
