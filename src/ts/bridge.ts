@@ -9,6 +9,28 @@ import {
   SAMPLE_FILE_NAME,
   SAMPLE_MARKDOWN,
 } from "./sample";
+import {
+  fallbackAddCustomWord,
+  fallbackCheckText,
+  fallbackGetCustomWords,
+  fallbackGetInfo,
+  fallbackIgnoreWord,
+  fallbackRemoveCustomWord,
+  fallbackSuggest,
+  type SpellCheckResult,
+  type SpellErrorAction,
+  type SpellErrorItem,
+  type SpellLanguageInfo,
+  type SpellcheckInfo,
+} from "./spellcheckFallback";
+
+export type {
+  SpellCheckResult,
+  SpellErrorAction,
+  SpellErrorItem,
+  SpellLanguageInfo,
+  SpellcheckInfo,
+};
 
 export interface RenderedDocument {
   filePath: string | null;
@@ -652,6 +674,113 @@ export async function wireWindowCloseGuard(options: {
       event.preventDefault();
     } finally {
       confirming = false;
+    }
+  });
+}
+
+export async function getSpellcheckInfo(): Promise<SpellcheckInfo> {
+  if (!isTauriRuntime()) {
+    return fallbackGetInfo();
+  }
+  return invoke<SpellcheckInfo>("spellcheck_get_info");
+}
+
+export async function checkSpelling(
+  text: string,
+  language: string,
+  ignoreMarkdown: boolean
+): Promise<SpellCheckResult> {
+  if (!isTauriRuntime()) {
+    return fallbackCheckText(text, language, ignoreMarkdown);
+  }
+  return invoke<SpellCheckResult>("spellcheck_check_text", {
+    text,
+    language,
+    ignoreMarkdown,
+  });
+}
+
+export async function getSpellingSuggestions(
+  word: string,
+  language: string
+): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    return fallbackSuggest(word, language);
+  }
+  return invoke<string[]>("spellcheck_suggest", { word, language });
+}
+
+export async function getCustomDictionaryWords(): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    return fallbackGetCustomWords();
+  }
+  return invoke<string[]>("spellcheck_get_custom_words");
+}
+
+export async function addCustomDictionaryWord(word: string): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    return fallbackAddCustomWord(word);
+  }
+  return invoke<string[]>("spellcheck_add_custom_word", { word });
+}
+
+export async function removeCustomDictionaryWord(word: string): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    return fallbackRemoveCustomWord(word);
+  }
+  return invoke<string[]>("spellcheck_remove_custom_word", { word });
+}
+
+export async function ignoreSpellingWord(word: string): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    return fallbackIgnoreWord(word);
+  }
+  return invoke<string[]>("spellcheck_ignore_word", { word });
+}
+
+export async function readClipboardText(): Promise<string | null> {
+  if (isTauriRuntime()) {
+    try {
+      const nativeText = await invoke<string | null>("read_clipboard_text");
+      if (typeof nativeText === "string") {
+        return nativeText;
+      }
+    } catch {
+      // Fall back to WebView clipboard API if native read fails.
+    }
+  }
+  if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+    try {
+      return await navigator.clipboard.readText();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function onSpellcheckDictionaryChanged(
+  handler: (words: string[]) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return listen<string[]>("spellcheck-dictionary-changed", (event) => {
+    if (Array.isArray(event.payload)) {
+      handler(event.payload);
+    }
+  });
+}
+
+export async function onSpellcheckIgnoredChanged(
+  handler: (words: string[]) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return listen<string[]>("spellcheck-ignored-changed", (event) => {
+    if (Array.isArray(event.payload)) {
+      handler(event.payload);
     }
   });
 }

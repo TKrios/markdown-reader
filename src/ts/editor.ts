@@ -152,6 +152,10 @@ export class EditorController {
     this.setMode(this.viewMode === "read" ? "edit" : "read");
   }
 
+  refreshCursorStatus(): void {
+    this.updateCursorStatus();
+  }
+
   private clearDebounce(): void {
     if (this.debounceTimer !== null) {
       window.clearTimeout(this.debounceTimer);

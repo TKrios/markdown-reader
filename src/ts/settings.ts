@@ -5,13 +5,18 @@ import {
   normalizeHexColor,
 } from "./accent";
 import {
+  addCustomDictionaryWord,
   broadcastSettingsChanged,
+  getCustomDictionaryWords,
   getFileAssociationStatus,
+  getSpellcheckInfo,
   getSystemAccentColor,
   openDefaultAppsSettings,
   registerFileAssociations,
+  removeCustomDictionaryWord,
   setWindowZoom,
   type FileAssociationStatus,
+  type SpellcheckInfo,
 } from "./bridge";
 
 export type AccentMode = "system" | "custom";
@@ -36,6 +41,9 @@ export interface AppSettings {
   alwaysShowTabBar: boolean;
   showWelcomeSampleButton: boolean;
   openNewDocumentOnStartup: boolean;
+  spellcheckEnabled: boolean;
+  spellcheckLanguage: string;
+  spellcheckIgnoreMarkdown: boolean;
   uiScale: number;
 }
 
@@ -63,6 +71,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   alwaysShowTabBar: false,
   showWelcomeSampleButton: true,
   openNewDocumentOnStartup: false,
+  spellcheckEnabled: true,
+  spellcheckLanguage: "system",
+  spellcheckIgnoreMarkdown: true,
   uiScale: 100,
 };
 
@@ -169,6 +180,16 @@ export interface SettingsDomElements {
   monoCustomRow: HTMLElement;
   monoCustomInput: HTMLInputElement;
   monoPreview: HTMLElement;
+  // Spellcheck
+  spellcheckEnabledToggle: HTMLInputElement;
+  spellcheckOptionsPanel: HTMLElement;
+  spellcheckLanguageSelect: HTMLSelectElement;
+  spellcheckLanguageNote: HTMLElement;
+  spellcheckIgnoreMarkdownToggle: HTMLInputElement;
+  spellcheckDictInput: HTMLInputElement;
+  spellcheckDictAddBtn: HTMLButtonElement;
+  spellcheckDictCount: HTMLElement;
+  spellcheckDictList: HTMLElement;
   // File associations
   assocStatusBadge: HTMLElement;
   assocDetailText: HTMLElement;
@@ -184,22 +205,27 @@ export class SettingsController {
   private onChange: (settings: AppSettings) => void;
   private onNotify: (message: string, isError?: boolean) => void;
   private onConfirmReset?: () => Promise<boolean>;
+  private onCustomDictionaryChanged?: (words: string[]) => void;
   private systemAccentHex: string | null = null;
   private effectiveTheme: "light" | "dark" = "light";
   private swatchButtons: HTMLButtonElement[] = [];
   private lastSerialized = "";
   private lastAppliedScale: number | null = null;
+  private spellcheckInfo: SpellcheckInfo | null = null;
+  private customDictionaryWords: string[] = [];
 
   constructor(
     els: SettingsDomElements,
     onChange: (settings: AppSettings) => void,
     onNotify: (message: string, isError?: boolean) => void,
-    onConfirmReset?: () => Promise<boolean>
+    onConfirmReset?: () => Promise<boolean>,
+    onCustomDictionaryChanged?: (words: string[]) => void
   ) {
     this.els = els;
     this.onChange = onChange;
     this.onNotify = onNotify;
     this.onConfirmReset = onConfirmReset;
+    this.onCustomDictionaryChanged = onCustomDictionaryChanged;
     this.settings = this.load();
     this.lastSerialized = JSON.stringify(this.settings);
     this.buildAccentSwatches();
@@ -225,6 +251,37 @@ export class SettingsController {
     if (this.settings.splitSyncScroll === enabled) return;
     this.settings.splitSyncScroll = enabled;
     this.saveAndApply();
+  }
+
+  setSpellcheckEnabled(enabled: boolean): void {
+    if (this.settings.spellcheckEnabled === enabled) return;
+    this.settings.spellcheckEnabled = enabled;
+    this.saveAndApply();
+  }
+
+  setSpellcheckInfo(info: SpellcheckInfo): void {
+    this.spellcheckInfo = info;
+    this.syncSpellcheckControls();
+  }
+
+  setCustomDictionaryWords(words: string[]): void {
+    this.customDictionaryWords = [...words];
+    this.renderCustomDictionary();
+  }
+
+  async refreshSpellcheckState(): Promise<void> {
+    try {
+      const [info, words] = await Promise.all([
+        getSpellcheckInfo(),
+        getCustomDictionaryWords(),
+      ]);
+      this.spellcheckInfo = info;
+      this.customDictionaryWords = [...words];
+      this.syncSpellcheckControls();
+      this.renderCustomDictionary();
+    } catch {
+      // Leave existing state intact if query fails.
+    }
   }
 
   setUiScale(percent: number): number {
@@ -293,6 +350,7 @@ export class SettingsController {
     this.els.closeBtn.focus();
     void this.refreshSystemAccent();
     void this.refreshFileAssociationStatus();
+    void this.refreshSpellcheckState();
   }
 
   close(): void {
@@ -417,6 +475,19 @@ export class SettingsController {
           typeof parsed.openNewDocumentOnStartup === "boolean"
             ? parsed.openNewDocumentOnStartup
             : DEFAULT_SETTINGS.openNewDocumentOnStartup,
+        spellcheckEnabled:
+          typeof parsed.spellcheckEnabled === "boolean"
+            ? parsed.spellcheckEnabled
+            : DEFAULT_SETTINGS.spellcheckEnabled,
+        spellcheckLanguage:
+          typeof parsed.spellcheckLanguage === "string" &&
+          parsed.spellcheckLanguage.trim().length > 0
+            ? parsed.spellcheckLanguage.trim()
+            : DEFAULT_SETTINGS.spellcheckLanguage,
+        spellcheckIgnoreMarkdown:
+          typeof parsed.spellcheckIgnoreMarkdown === "boolean"
+            ? parsed.spellcheckIgnoreMarkdown
+            : DEFAULT_SETTINGS.spellcheckIgnoreMarkdown,
         uiScale:
           typeof parsed.uiScale === "number" &&
           parsed.uiScale >= UI_SCALE_MIN &&
@@ -625,7 +696,140 @@ export class SettingsController {
       this.settings.monoFontPreset !== "custom"
     );
 
+    this.syncSpellcheckControls();
+    this.renderCustomDictionary();
     this.syncResetButtons();
+  }
+
+  private syncSpellcheckControls(): void {
+    const enabled = this.settings.spellcheckEnabled;
+    this.els.spellcheckEnabledToggle.checked = enabled;
+    this.els.spellcheckIgnoreMarkdownToggle.checked =
+      this.settings.spellcheckIgnoreMarkdown;
+    this.els.spellcheckOptionsPanel.classList.toggle("is-disabled", !enabled);
+    this.els.spellcheckLanguageSelect.disabled = !enabled;
+    this.els.spellcheckIgnoreMarkdownToggle.disabled = !enabled;
+
+    const select = this.els.spellcheckLanguageSelect;
+    const info = this.spellcheckInfo;
+    const requested = this.settings.spellcheckLanguage || "system";
+
+    select.innerHTML = "";
+    const defaultOpt = document.createElement("option");
+    defaultOpt.value = "system";
+    if (info && info.defaultLanguage) {
+      const matched = info.languages.find(
+        (l) => l.tag.toLowerCase() === info.defaultLanguage?.toLowerCase()
+      );
+      defaultOpt.textContent = matched
+        ? `System Default (${matched.label})`
+        : `System Default (${info.defaultLanguage})`;
+    } else {
+      defaultOpt.textContent = "System Default";
+    }
+    select.appendChild(defaultOpt);
+
+    if (info && info.supported) {
+      for (const lang of info.languages) {
+        const opt = document.createElement("option");
+        opt.value = lang.tag;
+        opt.textContent = `${lang.label} (${lang.tag})`;
+        select.appendChild(opt);
+      }
+
+      if (
+        requested !== "system" &&
+        !info.languages.some(
+          (l) => l.tag.toLowerCase() === requested.toLowerCase()
+        )
+      ) {
+        const missingOpt = document.createElement("option");
+        missingOpt.value = requested;
+        missingOpt.textContent = `${requested} (not installed)`;
+        select.appendChild(missingOpt);
+        this.els.spellcheckLanguageNote.textContent = `Language "${requested}" is not currently installed — using your system default language instead.`;
+      } else {
+        this.els.spellcheckLanguageNote.textContent =
+          "Uses Windows 11's installed spellchecking languages and dictionaries.";
+      }
+      select.value = requested;
+    } else if (info && !info.supported) {
+      select.value = "system";
+      this.els.spellcheckLanguageNote.textContent =
+        "Native spellchecking is unavailable on this platform or no Windows language packs are installed.";
+    } else {
+      select.value = "system";
+      this.els.spellcheckLanguageNote.textContent =
+        "Uses Windows 11's installed spellchecking languages and dictionaries.";
+    }
+  }
+
+  private renderCustomDictionary(): void {
+    const words = this.customDictionaryWords;
+    this.els.spellcheckDictCount.textContent =
+      words.length === 1 ? "1 word" : `${words.length} words`;
+
+    const list = this.els.spellcheckDictList;
+    list.innerHTML = "";
+
+    if (words.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "spellcheck-dict-empty";
+      empty.textContent = "No custom words added yet.";
+      list.appendChild(empty);
+      return;
+    }
+
+    for (const word of words) {
+      const chip = document.createElement("span");
+      chip.className = "spellcheck-dict-chip";
+      chip.setAttribute("role", "listitem");
+
+      const text = document.createElement("span");
+      text.className = "spellcheck-dict-word";
+      text.textContent = word;
+      chip.appendChild(text);
+
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "spellcheck-dict-remove";
+      removeBtn.title = `Remove "${word}"`;
+      removeBtn.setAttribute("aria-label", `Remove ${word} from custom dictionary`);
+      removeBtn.textContent = "×";
+      removeBtn.addEventListener("click", () => {
+        void this.handleRemoveCustomWord(word);
+      });
+      chip.appendChild(removeBtn);
+
+      list.appendChild(chip);
+    }
+  }
+
+  private async handleAddCustomWord(): Promise<void> {
+    const raw = this.els.spellcheckDictInput.value.trim();
+    if (!raw) return;
+    try {
+      const updated = await addCustomDictionaryWord(raw);
+      this.els.spellcheckDictInput.value = "";
+      this.customDictionaryWords = [...updated];
+      this.renderCustomDictionary();
+      this.onCustomDictionaryChanged?.(updated);
+      this.onNotify(`Added "${raw}" to custom dictionary`);
+    } catch (err) {
+      this.onNotify(String(err), true);
+    }
+  }
+
+  private async handleRemoveCustomWord(word: string): Promise<void> {
+    try {
+      const updated = await removeCustomDictionaryWord(word);
+      this.customDictionaryWords = [...updated];
+      this.renderCustomDictionary();
+      this.onCustomDictionaryChanged?.(updated);
+      this.onNotify(`Removed "${word}" from custom dictionary`);
+    } catch (err) {
+      this.onNotify(String(err), true);
+    }
   }
 
   private isSettingModified(key: string): boolean {
@@ -661,6 +865,19 @@ export class SettingsController {
         return (
           this.settings.openNewDocumentOnStartup !==
           DEFAULT_SETTINGS.openNewDocumentOnStartup
+        );
+      case "spellcheckEnabled":
+        return (
+          this.settings.spellcheckEnabled !== DEFAULT_SETTINGS.spellcheckEnabled
+        );
+      case "spellcheckLanguage":
+        return (
+          this.settings.spellcheckLanguage !== DEFAULT_SETTINGS.spellcheckLanguage
+        );
+      case "spellcheckIgnoreMarkdown":
+        return (
+          this.settings.spellcheckIgnoreMarkdown !==
+          DEFAULT_SETTINGS.spellcheckIgnoreMarkdown
         );
       case "readingFont":
         return this.settings.readingFontPreset !== DEFAULT_SETTINGS.readingFontPreset;
@@ -710,6 +927,16 @@ export class SettingsController {
       case "openNewDocumentOnStartup":
         this.settings.openNewDocumentOnStartup =
           DEFAULT_SETTINGS.openNewDocumentOnStartup;
+        break;
+      case "spellcheckEnabled":
+        this.settings.spellcheckEnabled = DEFAULT_SETTINGS.spellcheckEnabled;
+        break;
+      case "spellcheckLanguage":
+        this.settings.spellcheckLanguage = DEFAULT_SETTINGS.spellcheckLanguage;
+        break;
+      case "spellcheckIgnoreMarkdown":
+        this.settings.spellcheckIgnoreMarkdown =
+          DEFAULT_SETTINGS.spellcheckIgnoreMarkdown;
         break;
       case "readingFont":
         this.settings.readingFontPreset = DEFAULT_SETTINGS.readingFontPreset;
@@ -999,6 +1226,34 @@ export class SettingsController {
     this.els.monoCustomInput.addEventListener("input", () => {
       this.settings.monoFontCustom = this.els.monoCustomInput.value;
       this.saveAndApply();
+    });
+
+    // Spellcheck controls
+    this.els.spellcheckEnabledToggle.addEventListener("change", () => {
+      this.settings.spellcheckEnabled = this.els.spellcheckEnabledToggle.checked;
+      this.saveAndApply();
+    });
+
+    this.els.spellcheckLanguageSelect.addEventListener("change", () => {
+      this.settings.spellcheckLanguage = this.els.spellcheckLanguageSelect.value;
+      this.saveAndApply();
+    });
+
+    this.els.spellcheckIgnoreMarkdownToggle.addEventListener("change", () => {
+      this.settings.spellcheckIgnoreMarkdown =
+        this.els.spellcheckIgnoreMarkdownToggle.checked;
+      this.saveAndApply();
+    });
+
+    this.els.spellcheckDictAddBtn.addEventListener("click", () => {
+      void this.handleAddCustomWord();
+    });
+
+    this.els.spellcheckDictInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void this.handleAddCustomWord();
+      }
     });
 
     // File Associations helper buttons

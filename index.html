@@ -438,16 +438,29 @@
             <div id="workspace-grid" class="workspace-grid mode-read">
               <!-- Markdown Source Editor Pane -->
               <section id="editor-pane" class="editor-pane hidden" aria-label="Markdown editor">
-                <textarea
-                  id="markdown-editor"
-                  class="markdown-editor"
-                  spellcheck="false"
-                  placeholder="Write Markdown here..."
-                  aria-label="Markdown source"
-                ></textarea>
+                <div id="editor-surface" class="editor-surface">
+                  <div id="editor-spell-backdrop" class="editor-spell-backdrop" aria-hidden="true">
+                    <div id="editor-spell-highlights" class="editor-spell-highlights"></div>
+                  </div>
+                  <textarea
+                    id="markdown-editor"
+                    class="markdown-editor"
+                    spellcheck="false"
+                    placeholder="Write Markdown here..."
+                    aria-label="Markdown source"
+                  ></textarea>
+                </div>
                 <div class="editor-statusbar">
-                  <span id="editor-cursor-status">Ln 1, Col 1</span>
-                  <span class="editor-hints">Tab: 2 spaces · Ctrl+S: Save · Ctrl+W: Close Tab</span>
+                  <div class="editor-status-left">
+                    <span id="editor-cursor-status">Ln 1, Col 1</span>
+                    <button
+                      id="btn-spellcheck-status"
+                      class="editor-spell-status hidden"
+                      type="button"
+                      title="Jump to next spelling issue (F7)"
+                    ></button>
+                  </div>
+                  <span class="editor-hints">Tab: 2 spaces · F7: Next Spelling · Ctrl+S: Save</span>
                 </div>
               </section>
 
@@ -921,6 +934,123 @@
                 <p id="mono-font-preview" class="font-preview-sample font-preview-mono">
                   fn render(md: &amp;str) -&gt; String { /* 0O 1lI */ }
                 </p>
+              </div>
+            </div>
+
+            <!-- Spellcheck -->
+            <div class="settings-group">
+              <h3 class="settings-group-title">Spellcheck</h3>
+
+              <div class="setting-toggle-row">
+                <label class="setting-label-col" for="setting-spellcheck-enabled">
+                  <span class="setting-label">Enable Spellcheck</span>
+                  <span class="setting-desc">
+                    Highlight misspelled words and repeated words in Edit and Split panes. Also toggleable from the editor right-click menu.
+                  </span>
+                </label>
+                <div class="setting-toggle-controls">
+                  <button
+                    type="button"
+                    class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                    data-reset-setting="spellcheckEnabled"
+                    title="Revert Enable Spellcheck to default"
+                    aria-label="Revert Enable Spellcheck to default"
+                  >
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3.5 6.5H1.5V2.5" />
+                      <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                    </svg>
+                  </button>
+                  <label class="fluent-switch">
+                    <input id="setting-spellcheck-enabled" type="checkbox" checked />
+                    <span class="fluent-switch-track"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div id="spellcheck-options-panel" class="spellcheck-options-panel">
+                <div class="setting-field">
+                  <div class="setting-slider-header">
+                    <label class="setting-label" for="setting-spellcheck-language">Language</label>
+                    <button
+                      type="button"
+                      class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                      data-reset-setting="spellcheckLanguage"
+                      title="Revert Spellcheck Language to default"
+                      aria-label="Revert Spellcheck Language to default"
+                    >
+                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3.5 6.5H1.5V2.5" />
+                        <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                      </svg>
+                    </button>
+                  </div>
+                  <select id="setting-spellcheck-language" class="fluent-select">
+                    <option value="system">System Default</option>
+                  </select>
+                  <p id="spellcheck-language-note" class="setting-desc spellcheck-note">
+                    Uses Windows 11's installed spellchecking languages and dictionaries.
+                  </p>
+                </div>
+
+                <div class="setting-toggle-row">
+                  <label class="setting-label-col" for="setting-spellcheck-ignore-markdown">
+                    <span class="setting-label">Ignore Code, URLs, LaTeX &amp; HTML</span>
+                    <span class="setting-desc">
+                      Skip YAML frontmatter, fenced and indented code blocks, inline code, links, emails, math formulas, and HTML tags.
+                    </span>
+                  </label>
+                  <div class="setting-toggle-controls">
+                    <button
+                      type="button"
+                      class="fluent-btn icon-only-btn setting-reset-btn hidden"
+                      data-reset-setting="spellcheckIgnoreMarkdown"
+                      title="Revert Ignore Code, URLs, LaTeX &amp; HTML to default"
+                      aria-label="Revert Ignore Code, URLs, LaTeX &amp; HTML to default"
+                    >
+                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3.5 6.5H1.5V2.5" />
+                        <path d="M2 6A6 6 0 1 1 3.4 11.8" />
+                      </svg>
+                    </button>
+                    <label class="fluent-switch">
+                      <input id="setting-spellcheck-ignore-markdown" type="checkbox" checked />
+                      <span class="fluent-switch-track"></span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div class="setting-field">
+                <div class="setting-slider-header">
+                  <label class="setting-label" for="setting-spellcheck-dict-input">Custom Dictionary</label>
+                  <span id="spellcheck-dict-count" class="setting-value-badge">0 words</span>
+                </div>
+                <p class="setting-desc">
+                  Words saved here are accepted across all documents and windows and kept when resetting settings.
+                </p>
+                <div class="spellcheck-dict-row">
+                  <input
+                    id="setting-spellcheck-dict-input"
+                    class="fluent-input"
+                    type="text"
+                    placeholder="Add a word..."
+                    aria-label="Word to add to custom dictionary"
+                  />
+                  <button
+                    id="btn-spellcheck-dict-add"
+                    class="fluent-btn secondary-btn compact-action-btn"
+                    type="button"
+                  >
+                    Add
+                  </button>
+                </div>
+                <div
+                  id="spellcheck-dict-list"
+                  class="spellcheck-dict-list"
+                  role="list"
+                  aria-label="Custom dictionary words"
+                ></div>
               </div>
             </div>
 

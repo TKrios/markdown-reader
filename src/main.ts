@@ -2,6 +2,7 @@ import "./styles/fluent.css";
 import "./styles/markdown.css";
 
 import {
+  addCustomDictionaryWord,
   cancelTabDrag,
   closeCurrentWindow,
   closeWindow,
@@ -10,8 +11,12 @@ import {
   dropTabAtCursor,
   focusWindow,
   getCurrentWindowLabel,
+  getCustomDictionaryWords,
   getInitialFile,
   getPlatformInfo,
+  getSpellcheckInfo,
+  getSpellingSuggestions,
+  ignoreSpellingWord,
   isTauriRuntime,
   listOpenWindows,
   moveTabToWindow,
@@ -19,6 +24,8 @@ import {
   onReceiveMovedTab,
   onSettingsChanged,
   onSingleInstanceOpenFile,
+  onSpellcheckDictionaryChanged,
+  onSpellcheckIgnoredChanged,
   onTabDragHover,
   onTabDragLeave,
   onWindowFocusChanged,
@@ -26,6 +33,7 @@ import {
   openMarkdownFile,
   pickMarkdownFilePaths,
   pickSaveMarkdownPath,
+  readClipboardText,
   renderMarkdownPreview,
   renderMarkdownSource,
   saveMarkdownFile,
@@ -57,6 +65,7 @@ import {
 } from "./ts/scrollSync";
 import { SettingsController } from "./ts/settings";
 import { SmoothScrollController } from "./ts/smoothScroll";
+import { SpellcheckController } from "./ts/spellcheck";
 import {
   TabBarController,
   type DocumentTab,
@@ -139,6 +148,7 @@ const themeButtons = document.querySelectorAll<HTMLButtonElement>(".theme-btn");
 let toastTimer: number | null = null;
 let copyPathResetTimer: number | null = null;
 let liveRenderSeq = 0;
+let editorContextMenuSeq = 0;
 let untitledCounter = 1;
 let openWindowsList: OpenWindowInfo[] = [];
 let pendingModeScrollPos: DocumentScrollPosition | null = null;
@@ -161,6 +171,20 @@ const scrollSync = new SplitScrollSyncController({
   markdownBody: markdownBodyEl,
   smoothScroll,
 });
+
+const spellcheck = new SpellcheckController(
+  {
+    textarea: editorTextareaEl,
+    backdrop: document.getElementById("editor-spell-backdrop") as HTMLElement,
+    highlights: document.getElementById("editor-spell-highlights") as HTMLElement,
+    statusBtn: document.getElementById("btn-spellcheck-status") as HTMLButtonElement,
+  },
+  {
+    onCursorChanged: () => editorController.refreshCursorStatus(),
+    onNotify: (msg, isError) => showToast(msg, Boolean(isError)),
+    onCancelSmoothScroll: () => smoothScroll.cancel(editorTextareaEl),
+  }
+);
 
 function syncTabBarChrome(visible: boolean): void {
   titlebarTabActionsEl.classList.toggle("hidden", visible);
@@ -264,6 +288,15 @@ const settingsController = new SettingsController(
     monoCustomRow: document.getElementById("mono-font-custom-row") as HTMLElement,
     monoCustomInput: document.getElementById("setting-mono-font-custom") as HTMLInputElement,
     monoPreview: document.getElementById("mono-font-preview") as HTMLElement,
+    spellcheckEnabledToggle: document.getElementById("setting-spellcheck-enabled") as HTMLInputElement,
+    spellcheckOptionsPanel: document.getElementById("spellcheck-options-panel") as HTMLElement,
+    spellcheckLanguageSelect: document.getElementById("setting-spellcheck-language") as HTMLSelectElement,
+    spellcheckLanguageNote: document.getElementById("spellcheck-language-note") as HTMLElement,
+    spellcheckIgnoreMarkdownToggle: document.getElementById("setting-spellcheck-ignore-markdown") as HTMLInputElement,
+    spellcheckDictInput: document.getElementById("setting-spellcheck-dict-input") as HTMLInputElement,
+    spellcheckDictAddBtn: document.getElementById("btn-spellcheck-dict-add") as HTMLButtonElement,
+    spellcheckDictCount: document.getElementById("spellcheck-dict-count") as HTMLElement,
+    spellcheckDictList: document.getElementById("spellcheck-dict-list") as HTMLElement,
     assocStatusBadge: document.getElementById("assoc-status-badge") as HTMLElement,
     assocDetailText: document.getElementById("assoc-detail-text") as HTMLElement,
     assocRegisterBtn: document.getElementById("btn-assoc-register") as HTMLButtonElement,
@@ -278,6 +311,12 @@ const settingsController = new SettingsController(
     welcomeSampleBtn.classList.toggle("hidden", !settings.showWelcomeSampleButton);
     tabBar.setAlwaysShowBar(settings.alwaysShowTabBar);
     tabBar.updateScrollOverflow();
+    spellcheck.setConfig({
+      enabled: settings.spellcheckEnabled,
+      language: settings.spellcheckLanguage,
+      ignoreMarkdown: settings.spellcheckIgnoreMarkdown,
+    });
+    spellcheck.syncGeometry();
 
     const nextMermaidSig = getMermaidSettingsSig();
     if (nextMermaidSig !== lastMermaidSettingsSig) {
@@ -290,14 +329,22 @@ const settingsController = new SettingsController(
     unsavedDialog.confirm({
       title: "Reset settings to defaults?",
       message:
-        "All appearance, layout, typography, and startup settings will be restored to their default values.",
+        "All appearance, layout, typography, spellcheck, and startup settings will be restored to their default values. Your custom dictionary words will be kept.",
       confirmLabel: "Reset",
       cancelLabel: "Cancel",
-    })
+    }),
+  () => {
+    spellcheck.recheckNow();
+  }
 );
 
 smoothScroll.setEnabled(settingsController.current.smoothScrolling);
 scrollSync.setEnabled(settingsController.current.splitSyncScroll);
+spellcheck.setConfig({
+  enabled: settingsController.current.spellcheckEnabled,
+  language: settingsController.current.spellcheckLanguage,
+  ignoreMarkdown: settingsController.current.spellcheckIgnoreMarkdown,
+});
 lastMermaidSettingsSig = getMermaidSettingsSig();
 updateSyncScrollButtonUi(settingsController.current.splitSyncScroll);
 welcomeSampleBtn.classList.toggle(
@@ -415,6 +462,9 @@ const editorController = new EditorController(
       }
       syncScrollBtn.classList.toggle("hidden", !isSplit);
       scrollSync.setActive(isSplit);
+      spellcheck.setActive(
+        editorController.isOpen && (mode === "split" || mode === "edit")
+      );
 
       const capturedPos = pendingModeScrollPos;
       pendingModeScrollPos = null;
@@ -724,6 +774,7 @@ function openSplitWidthPopover(): void {
 }
 
 function closeTabContextMenu(): void {
+  editorContextMenuSeq += 1;
   tabContextMenuEl.classList.add("hidden");
   tabContextMenuEl.innerHTML = "";
   tabContextMenuEl.setAttribute("aria-label", "Tab actions");
@@ -748,22 +799,49 @@ function buildDetachedTabPayload(tab: DocumentTab): DetachedTabPayload {
   };
 }
 
+function appendContextMenuSeparator(): void {
+  const sep = document.createElement("div");
+  sep.className = "tab-context-separator";
+  sep.setAttribute("role", "separator");
+  tabContextMenuEl.appendChild(sep);
+}
+
 function createContextMenuItem(options: {
   label: string;
   meta?: string;
   disabled?: boolean;
+  checked?: boolean;
+  isSuggestion?: boolean;
   onClick: () => void;
 }): HTMLButtonElement {
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.className = "tab-context-item";
-  btn.setAttribute("role", "menuitem");
+  btn.className = options.isSuggestion
+    ? "tab-context-item tab-context-item-suggestion"
+    : "tab-context-item";
+  if (options.checked !== undefined) {
+    btn.setAttribute("role", "menuitemcheckbox");
+    btn.setAttribute("aria-checked", String(options.checked));
+  } else {
+    btn.setAttribute("role", "menuitem");
+  }
   if (options.disabled) {
     btn.disabled = true;
   }
 
   const main = document.createElement("span");
   main.className = "tab-context-item-main";
+
+  if (options.checked !== undefined) {
+    const check = document.createElement("span");
+    check.className = "tab-context-item-check";
+    check.setAttribute("aria-hidden", "true");
+    if (options.checked) {
+      check.innerHTML =
+        '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6.5l2.6 2.5L10 3"/></svg>';
+    }
+    main.appendChild(check);
+  }
 
   const labelEl = document.createElement("span");
   labelEl.className = "tab-context-item-label";
@@ -778,7 +856,7 @@ function createContextMenuItem(options: {
     btn.appendChild(metaEl);
   }
 
-  // Keep text selection highlighted in reader pane while clicking Copy
+  // Keep text selection highlighted while clicking Copy/Cut/Suggestions
   btn.addEventListener("mousedown", (event) => {
     event.preventDefault();
   });
@@ -806,6 +884,244 @@ function positionContextMenu(clientX: number, clientY: number): void {
   );
   tabContextMenuEl.style.left = `${x}px`;
   tabContextMenuEl.style.top = `${y}px`;
+}
+
+async function openEditorContextMenu(event: MouseEvent): Promise<void> {
+  closeWindowSwitcherMenu();
+  closeSaveSplitMenu();
+  closeRecentFilesMenu();
+  closeSplitWidthPopover();
+
+  const seq = ++editorContextMenuSeq;
+  const spellEnabled = settingsController.current.spellcheckEnabled;
+  const language = settingsController.current.spellcheckLanguage;
+
+  const isKeyboardTrigger = event.clientX === 0 && event.clientY === 0;
+  const hit =
+    spellEnabled && spellcheck.isSupported
+      ? isKeyboardTrigger
+        ? spellcheck.findErrorAtCaret()
+        : spellcheck.findErrorAtPoint(event.clientX, event.clientY)
+      : null;
+
+  let suggestions: string[] = [];
+  if (hit) {
+    const err = hit.error;
+    const errEnd = err.start + err.length;
+    const selStart = editorTextareaEl.selectionStart ?? 0;
+    const selEnd = editorTextareaEl.selectionEnd ?? selStart;
+    if (selStart === selEnd || (selStart >= err.start && selEnd <= errEnd)) {
+      editorTextareaEl.focus({ preventScroll: true });
+      editorTextareaEl.setSelectionRange(err.start, errEnd);
+      editorController.refreshCursorStatus();
+    }
+
+    if (err.action !== "delete") {
+      try {
+        suggestions = await getSpellingSuggestions(err.word, language);
+      } catch {
+        suggestions = [];
+      }
+      if (seq !== editorContextMenuSeq) {
+        return;
+      }
+      if (err.action === "replace" && err.replacement) {
+        const preferred = err.replacement;
+        suggestions = [
+          preferred,
+          ...suggestions.filter((s) => s !== preferred),
+        ].slice(0, 6);
+      } else {
+        suggestions = suggestions.slice(0, 6);
+      }
+    }
+  }
+
+  if (seq !== editorContextMenuSeq) {
+    return;
+  }
+
+  const selStart = editorTextareaEl.selectionStart ?? 0;
+  const selEnd = editorTextareaEl.selectionEnd ?? selStart;
+  const hasSelection = selEnd > selStart;
+  const selectedText = hasSelection
+    ? editorTextareaEl.value.slice(selStart, selEnd)
+    : "";
+
+  tabContextMenuEl.innerHTML = "";
+  tabContextMenuEl.setAttribute("aria-label", "Editor actions");
+
+  if (hit) {
+    const err = hit.error;
+    const errEnd = err.start + err.length;
+
+    if (err.action === "delete") {
+      tabContextMenuEl.appendChild(
+        createContextMenuItem({
+          label: "Delete repeated word",
+          isSuggestion: true,
+          onClick: () => {
+            spellcheck.deleteRepeatedWord(err);
+          },
+        })
+      );
+    } else if (suggestions.length > 0) {
+      for (const suggestion of suggestions) {
+        tabContextMenuEl.appendChild(
+          createContextMenuItem({
+            label: suggestion,
+            isSuggestion: true,
+            onClick: () => {
+              spellcheck.replaceRange(err.start, errEnd, suggestion);
+            },
+          })
+        );
+      }
+    } else {
+      const empty = document.createElement("div");
+      empty.className = "tab-context-empty";
+      empty.textContent = "No spelling suggestions";
+      tabContextMenuEl.appendChild(empty);
+    }
+
+    appendContextMenuSeparator();
+
+    tabContextMenuEl.appendChild(
+      createContextMenuItem({
+        label: "Ignore",
+        meta: "Session",
+        onClick: () => {
+          void ignoreSpellingWord(err.word)
+            .then(() => {
+              spellcheck.recheckNow();
+              showToast(`Ignored "${err.word}" for this session`);
+            })
+            .catch((errObj) => showToast(String(errObj), true));
+        },
+      })
+    );
+
+    tabContextMenuEl.appendChild(
+      createContextMenuItem({
+        label: "Add to Dictionary",
+        onClick: () => {
+          void addCustomDictionaryWord(err.word)
+            .then((words) => {
+              settingsController.setCustomDictionaryWords(words);
+              spellcheck.recheckNow();
+              showToast(`Added "${err.word}" to custom dictionary`);
+            })
+            .catch((errObj) => showToast(String(errObj), true));
+        },
+      })
+    );
+
+    appendContextMenuSeparator();
+  }
+
+  tabContextMenuEl.appendChild(
+    createContextMenuItem({
+      label: "Cut",
+      meta: "Ctrl+X",
+      disabled: !hasSelection,
+      onClick: () => {
+        void copyTextToClipboard(selectedText).then((ok) => {
+          if (!ok) {
+            showToast("Could not cut selection to clipboard.", true);
+            return;
+          }
+          spellcheck.replaceRange(selStart, selEnd, "");
+        });
+      },
+    })
+  );
+
+  tabContextMenuEl.appendChild(
+    createContextMenuItem({
+      label: "Copy",
+      meta: "Ctrl+C",
+      disabled: !hasSelection,
+      onClick: () => {
+        void copyTextToClipboard(selectedText).then((ok) => {
+          if (!ok) {
+            showToast("Could not copy selection to clipboard.", true);
+          }
+        });
+      },
+    })
+  );
+
+  tabContextMenuEl.appendChild(
+    createContextMenuItem({
+      label: "Paste",
+      meta: "Ctrl+V",
+      onClick: () => {
+        void readClipboardText().then((clipText) => {
+          if (clipText === null) {
+            showToast("Could not read text from clipboard.", true);
+            return;
+          }
+          if (clipText.length === 0) {
+            return;
+          }
+          const normalized = clipText.replace(/\r\n/g, "\n");
+          const curStart = editorTextareaEl.selectionStart ?? selStart;
+          const curEnd = editorTextareaEl.selectionEnd ?? selEnd;
+          spellcheck.replaceRange(curStart, curEnd, normalized);
+        });
+      },
+    })
+  );
+
+  tabContextMenuEl.appendChild(
+    createContextMenuItem({
+      label: "Select All",
+      meta: "Ctrl+A",
+      disabled: editorTextareaEl.value.length === 0,
+      onClick: () => {
+        editorTextareaEl.focus({ preventScroll: true });
+        editorTextareaEl.select();
+        editorController.refreshCursorStatus();
+      },
+    })
+  );
+
+  appendContextMenuSeparator();
+
+  tabContextMenuEl.appendChild(
+    createContextMenuItem({
+      label: "Spellcheck",
+      checked: spellEnabled,
+      onClick: () => {
+        settingsController.setSpellcheckEnabled(!spellEnabled);
+      },
+    })
+  );
+
+  if (spellEnabled && spellcheck.isSupported && spellcheck.issueCount > 0) {
+    tabContextMenuEl.appendChild(
+      createContextMenuItem({
+        label: "Next Spelling Issue",
+        meta: "F7",
+        onClick: () => {
+          if (!spellcheck.jumpToNextError(false)) {
+            showToast("No spelling issues found");
+          }
+        },
+      })
+    );
+  }
+
+  if (isKeyboardTrigger) {
+    if (hit?.rect) {
+      positionContextMenu(hit.rect.left, hit.rect.bottom + 4);
+    } else {
+      const box = editorTextareaEl.getBoundingClientRect();
+      positionContextMenu(box.left + 48, box.top + 48);
+    }
+  } else {
+    positionContextMenu(event.clientX, event.clientY);
+  }
 }
 
 function openReaderContextMenu(event: MouseEvent): void {
@@ -1207,6 +1523,7 @@ async function renderActiveTab(tab: DocumentTab): Promise<void> {
     savedMarkdown: tab.savedMarkdown,
     initialMode: tab.viewMode,
   });
+  spellcheck.resetForDocument(tab.rawMarkdown);
 
   await hydrateRenderedHtml(tab.html, tab.baseId);
 
@@ -1215,6 +1532,7 @@ async function renderActiveTab(tab: DocumentTab): Promise<void> {
   scrollSync.suppressFor(150);
   scrollSync.invalidateAll();
   editorTextareaEl.scrollTop = tab.editorScrollTop;
+  spellcheck.syncScroll();
   if (tab.viewMode === "split") {
     previewPaneEl.scrollTop = tab.previewScrollTop;
     viewportEl.scrollTop = 0;
@@ -1235,6 +1553,8 @@ function showWelcomeScreen(): void {
   pendingPreviewScrollRestore = null;
   smoothScroll.cancelAll();
   scrollSync.setActive(false);
+  spellcheck.setActive(false);
+  spellcheck.resetForDocument("");
   closeSplitWidthPopover();
   closeSaveSplitMenu();
   splitWidthBtn.classList.add("hidden");
@@ -1913,15 +2233,16 @@ async function bootstrap(): Promise<void> {
   previewPaneEl.addEventListener("wheel", cancelPendingRestore, { passive: true });
   previewPaneEl.addEventListener("pointerdown", cancelPendingRestore, { passive: true });
 
-  // Suppress native WebView browser context menu everywhere except the
-  // Markdown source editor; show our Fluent copy menu in the reader pane
+  // Suppress native WebView browser context menu app-wide and show Fluent menus
+  // in the Markdown source editor and reader pane
   document.addEventListener("contextmenu", (event) => {
     const target = event.target as HTMLElement | null;
     if (
       target &&
       (target === editorTextareaEl || target.closest("#markdown-editor"))
     ) {
-      closeTabContextMenu();
+      event.preventDefault();
+      void openEditorContextMenu(event);
       return;
     }
     event.preventDefault();
@@ -2137,6 +2458,25 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
+    if (
+      event.key === "F7" &&
+      !mod &&
+      !event.altKey &&
+      !settingsController.isOpen &&
+      editorController.isOpen &&
+      (editorController.mode === "split" || editorController.mode === "edit")
+    ) {
+      event.preventDefault();
+      if (!settingsController.current.spellcheckEnabled) {
+        showToast("Spellcheck is disabled — enable it in Settings or the right-click menu.");
+      } else if (!spellcheck.isSupported) {
+        showToast("Spellcheck is unavailable on this platform.", true);
+      } else if (!spellcheck.jumpToNextError(event.shiftKey)) {
+        showToast("No spelling issues found");
+      }
+      return;
+    }
+
     if (!mod) return;
 
     if (event.key === "Tab" && tabBar.count > 1) {
@@ -2300,9 +2640,30 @@ async function bootstrap(): Promise<void> {
   settingsController.setEffectiveTheme(themeController.effectiveTheme);
   settingsController.setSystemAccent(platform.systemAccent);
 
+  try {
+    const [spellInfo, customWords] = await Promise.all([
+      getSpellcheckInfo(),
+      getCustomDictionaryWords(),
+    ]);
+    settingsController.setSpellcheckInfo(spellInfo);
+    settingsController.setCustomDictionaryWords(customWords);
+    spellcheck.setSupported(spellInfo.supported, spellInfo.defaultLanguage);
+  } catch {
+    spellcheck.setSupported(false, null);
+  }
+
   if (isTauriRuntime()) {
     await onSettingsChanged((settingsJson) => {
       settingsController.applyExternalSettingsJson(settingsJson);
+    });
+
+    await onSpellcheckDictionaryChanged((words) => {
+      settingsController.setCustomDictionaryWords(words);
+      spellcheck.recheckNow();
+    });
+
+    await onSpellcheckIgnoredChanged(() => {
+      spellcheck.recheckNow();
     });
 
     await onWindowsChanged((windows) => {

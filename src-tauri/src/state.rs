@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::spellcheck::{load_custom_dictionary_from_path, save_custom_dictionary_to_path};
+use crate::spellcheck_core::normalize_dictionary_word;
+
 static TMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 type DelayedJob = Box<dyn FnOnce() + Send + 'static>;
@@ -224,6 +227,9 @@ pub struct ReaderState {
     ui_scale: f64,
     next_window_id: u64,
     mica_active: bool,
+    custom_dictionary_path: Option<PathBuf>,
+    custom_dictionary_words: Vec<String>,
+    session_ignored_words: Vec<String>,
 }
 
 impl Default for ReaderState {
@@ -247,6 +253,9 @@ impl Default for ReaderState {
             ui_scale: 1.0,
             next_window_id: 2,
             mica_active: false,
+            custom_dictionary_path: None,
+            custom_dictionary_words: Vec::new(),
+            session_ignored_words: Vec::new(),
         }
     }
 }
@@ -522,6 +531,92 @@ impl AppState {
         }
         let path = guard.window_state_path.clone()?;
         Some((path, guard.saved_window_size))
+    }
+
+    /// Configures the on-disk custom dictionary path and loads persisted words.
+    pub fn init_custom_dictionary_path(&self, path: PathBuf) -> Vec<String> {
+        let loaded = load_custom_dictionary_from_path(&path);
+        let mut guard = self.lock_state();
+        guard.custom_dictionary_path = Some(path);
+        guard.custom_dictionary_words = loaded.clone();
+        loaded
+    }
+
+    pub fn custom_dictionary_words(&self) -> Vec<String> {
+        self.lock_state().custom_dictionary_words.clone()
+    }
+
+    pub fn add_custom_dictionary_word(&self, raw: &str) -> Result<Vec<String>, String> {
+        let word = normalize_dictionary_word(raw)
+            .ok_or_else(|| "Enter a single word without spaces or control characters.".to_string())?;
+        let lower = word.to_lowercase();
+
+        let (snapshot, path) = {
+            let mut guard = self.lock_state();
+            if !guard
+                .custom_dictionary_words
+                .iter()
+                .any(|existing| existing.to_lowercase() == lower)
+            {
+                guard.custom_dictionary_words.push(word);
+                guard
+                    .custom_dictionary_words
+                    .sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+            }
+            (
+                guard.custom_dictionary_words.clone(),
+                guard.custom_dictionary_path.clone(),
+            )
+        };
+
+        if let Some(dict_path) = path {
+            save_custom_dictionary_to_path(&dict_path, &snapshot)?;
+        }
+        Ok(snapshot)
+    }
+
+    pub fn remove_custom_dictionary_word(&self, raw: &str) -> Result<Vec<String>, String> {
+        let target = raw.trim().to_lowercase();
+        let (snapshot, path, changed) = {
+            let mut guard = self.lock_state();
+            let before = guard.custom_dictionary_words.len();
+            guard
+                .custom_dictionary_words
+                .retain(|existing| existing.to_lowercase() != target);
+            let changed = guard.custom_dictionary_words.len() != before;
+            (
+                guard.custom_dictionary_words.clone(),
+                guard.custom_dictionary_path.clone(),
+                changed,
+            )
+        };
+
+        if changed {
+            if let Some(dict_path) = path {
+                save_custom_dictionary_to_path(&dict_path, &snapshot)?;
+            }
+        }
+        Ok(snapshot)
+    }
+
+    pub fn session_ignored_words(&self) -> Vec<String> {
+        self.lock_state().session_ignored_words.clone()
+    }
+
+    pub fn add_session_ignored_word(&self, raw: &str) -> Vec<String> {
+        let Some(word) = normalize_dictionary_word(raw) else {
+            return self.session_ignored_words();
+        };
+        let lower = word.to_lowercase();
+        let mut guard = self.lock_state();
+        if !guard
+            .session_ignored_words
+            .iter()
+            .any(|existing| existing.to_lowercase() == lower)
+        {
+            guard.session_ignored_words.push(word);
+        }
+        guard.session_ignored_words.clone()
     }
 }
 

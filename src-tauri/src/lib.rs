@@ -1,4 +1,7 @@
 mod markdown;
+mod spellcheck;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod spellcheck_core;
 mod state;
 mod window_effects;
 mod windows_integration;
@@ -1072,6 +1075,86 @@ fn move_tab_to_window(
     Ok(())
 }
 
+#[tauri::command]
+async fn spellcheck_get_info() -> Result<spellcheck::SpellcheckInfo, String> {
+    tauri::async_runtime::spawn_blocking(spellcheck::get_spellcheck_info)
+        .await
+        .map_err(|e| format!("Spellcheck info task failed: {e}"))
+}
+
+#[tauri::command]
+async fn spellcheck_check_text(
+    state: State<'_, AppState>,
+    text: String,
+    language: String,
+    ignore_markdown: bool,
+) -> Result<spellcheck::SpellCheckResult, String> {
+    let custom_words = state.custom_dictionary_words();
+    let ignored_words = state.session_ignored_words();
+    tauri::async_runtime::spawn_blocking(move || {
+        spellcheck::check_text(text, language, ignore_markdown, custom_words, ignored_words)
+    })
+    .await
+    .map_err(|e| format!("Spellcheck task failed: {e}"))
+}
+
+#[tauri::command]
+async fn spellcheck_suggest(
+    state: State<'_, AppState>,
+    word: String,
+    language: String,
+) -> Result<Vec<String>, String> {
+    let custom_words = state.custom_dictionary_words();
+    tauri::async_runtime::spawn_blocking(move || {
+        spellcheck::suggest_word(word, language, custom_words, 6)
+    })
+    .await
+    .map_err(|e| format!("Spellcheck suggestions task failed: {e}"))
+}
+
+#[tauri::command]
+fn spellcheck_get_custom_words(state: State<'_, AppState>) -> Vec<String> {
+    state.custom_dictionary_words()
+}
+
+#[tauri::command]
+fn spellcheck_add_custom_word(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    word: String,
+) -> Result<Vec<String>, String> {
+    let words = state.add_custom_dictionary_word(&word)?;
+    let _ = app.emit("spellcheck-dictionary-changed", &words);
+    Ok(words)
+}
+
+#[tauri::command]
+fn spellcheck_remove_custom_word(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    word: String,
+) -> Result<Vec<String>, String> {
+    let words = state.remove_custom_dictionary_word(&word)?;
+    let _ = app.emit("spellcheck-dictionary-changed", &words);
+    Ok(words)
+}
+
+#[tauri::command]
+fn spellcheck_ignore_word(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    word: String,
+) -> Vec<String> {
+    let words = state.add_session_ignored_word(&word);
+    let _ = app.emit("spellcheck-ignored-changed", &words);
+    words
+}
+
+#[tauri::command]
+fn read_clipboard_text() -> Result<Option<String>, String> {
+    spellcheck::read_system_clipboard_text()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default();
@@ -1256,7 +1339,10 @@ pub fn run() {
                 .path()
                 .app_config_dir()
                 .ok()
-                .map(|dir| state.init_window_state_path(dir.join("window-state.json")))
+                .map(|dir| {
+                    state.init_custom_dictionary_path(dir.join("spellcheck-dictionary.json"));
+                    state.init_window_state_path(dir.join("window-state.json"))
+                })
                 .unwrap_or_else(SavedWindowSize::default);
 
             state.set_initial_file_for("main", initial_file);
@@ -1322,7 +1408,15 @@ pub fn run() {
             list_open_windows,
             update_window_summary,
             focus_window,
-            close_window
+            close_window,
+            spellcheck_get_info,
+            spellcheck_check_text,
+            spellcheck_suggest,
+            spellcheck_get_custom_words,
+            spellcheck_add_custom_word,
+            spellcheck_remove_custom_word,
+            spellcheck_ignore_word,
+            read_clipboard_text
         ])
         .run(tauri::generate_context!())
         .expect("error while running Markdown Reader");
