@@ -2623,6 +2623,29 @@ html[data-theme="dark"] .confirm-backdrop {
 /* Print Layout & Light Paper Theme */
 @page {
   margin: 16mm 14mm;
+
+  @top-left {
+    content: "";
+  }
+  @top-center {
+    content: "";
+  }
+  @top-right {
+    content: "";
+  }
+  @bottom-left {
+    content: "";
+  }
+  @bottom-center {
+    content: "";
+  }
+  @bottom-right {
+    content: counter(page) " / " counter(pages);
+    font-family: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    font-size: 9pt;
+    color: #57606a;
+    vertical-align: middle;
+  }
 }
 
 @media print {

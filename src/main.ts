@@ -1884,10 +1884,7 @@ async function closeTab(tab: DocumentTab): Promise<void> {
   const nextActive = tabBar.removeTab(tab.id);
   if (nextActive) {
     await renderActiveTab(nextActive);
-  } else if (
-    settingsController.current.openNewDocumentOnStartup &&
-    isTauriRuntime()
-  ) {
+  } else if (isTauriRuntime()) {
     try {
       await closeCurrentWindow();
     } catch {
